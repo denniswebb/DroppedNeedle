@@ -830,3 +830,13 @@ pub struct AlbumArtistQuery {
     /// How many to return, 1 to 30 (default 10).
     pub count: Option<u32>,
 }
+
+/// Query for `GET /albums/{album_id}/editions/{release_mbid}/tracks`.
+#[derive(Debug, Clone, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EditionTracksQuery {
+    /// True to answer only when MusicBrainz knows the release under this
+    /// very id (not merged into another) and files it under this album's
+    /// release group; anything else is a 404. Off by default.
+    pub exact: Option<bool>,
+}

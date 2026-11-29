@@ -651,6 +651,65 @@ async fn artist_header_reads_musicbrainz_once_and_flags_the_library() {
     );
 }
 
+/// With `exact`, an edition's tracklist answers only for the release asked
+/// for, filed under the album asked for: a release MusicBrainz answers
+/// under another id (merged) or files under another release group is a
+/// 404, never a different edition's tracks. Without it the read stays as
+/// it was.
+#[tokio::test]
+async fn exact_edition_tracks_refuse_another_edition() {
+    const MERGED: &str = "7e8f9a0b-1c2d-4e3f-8a4b-5c6d7e8f9a0b";
+    // The recorded CD answer was read without the release-groups include;
+    // with it, MusicBrainz also names the group. The recorded Dummy
+    // release already names its own group.
+    let mut filed: Value = serde_json::from_str(&fixture("mb_release_cd.json")).unwrap();
+    filed["release-group"] = json!({ "id": OK_COMPUTER, "title": "OK Computer" });
+    let answer = |path: String, param| Route {
+        path,
+        param,
+        status: 200,
+        body: filed.to_string(),
+    };
+    let mut routes = routes();
+    routes.splice(
+        0..0,
+        [
+            answer(
+                format!("/mb/ws/2/release/{RELEASE_CD}"),
+                Some(("inc", "release-groups")),
+            ),
+            // A merged release: MusicBrainz answers it, whatever is
+            // included, under the release it was merged into.
+            answer(format!("/mb/ws/2/release/{MERGED}"), None),
+        ],
+    );
+    let fixtures = Fixtures::start_with(routes).await;
+    let (app, _auth) = app(&fixtures).await;
+    let exact = |album: &str, release: &str| {
+        format!("/api/v3/albums/{album}/editions/{release}/tracks?exact=true")
+    };
+
+    for album in [OK_COMPUTER, "album-okc"] {
+        let tracks = get(&app, &exact(album, RELEASE_CD)).await;
+        assert_eq!(tracks["selected_release_mbid"], RELEASE_CD, "{album}");
+        assert_eq!(titles(&tracks["tracks"]), ["Airbag", "Paranoid Android"]);
+    }
+    for (release, why) in [
+        (MERGED, "answered under another id"),
+        (DUMMY_RELEASE, "filed under another release group"),
+    ] {
+        let (status, body) =
+            call(&app, Method::GET, &exact(OK_COMPUTER, release), Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{why}: {body}");
+    }
+    let loose = get(
+        &app,
+        &format!("/api/v3/albums/{OK_COMPUTER}/editions/{DUMMY_RELEASE}/tracks"),
+    )
+    .await;
+    assert_eq!(loose["selected_release_mbid"], DUMMY_RELEASE);
+}
+
 /// The artist header's TheAudioDB images and fanart come from the fill,
 /// kept under the key they were asked with. TheAudioDB's free key allows
 /// one call every two seconds, so a cold header answers its biography and

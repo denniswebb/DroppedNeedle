@@ -2040,6 +2040,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "exact",
+            "in": "query",
+            "description": "True to answer only when MusicBrainz knows the release under this\nvery id (not merged into another) and files it under this album's\nrelease group; anything else is a 404. Off by default.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -2054,7 +2063,7 @@
             }
           },
           "400": {
-            "description": "Not a MusicBrainz id",
+            "description": "Not a MusicBrainz id, or with exact, an album with no release group",
             "content": {
               "application/json": {
                 "schema": {
@@ -2074,7 +2083,7 @@
             }
           },
           "404": {
-            "description": "Unknown release",
+            "description": "Unknown release, or with exact, not this album's edition under this id",
             "content": {
               "application/json": {
                 "schema": {

@@ -30884,7 +30884,14 @@ export interface operations {
     };
     edition_tracks: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description True to answer only when MusicBrainz knows the release under this
+                 *     very id (not merged into another) and files it under this album's
+                 *     release group; anything else is a 404. Off by default.
+                 */
+                exact?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Release-group MBID, or a library album id */
@@ -30905,7 +30912,7 @@ export interface operations {
                     "application/json": components["schemas"]["AlbumTracksInfo"];
                 };
             };
-            /** @description Not a MusicBrainz id */
+            /** @description Not a MusicBrainz id, or with exact, an album with no release group */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -30923,7 +30930,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Unknown release */
+            /** @description Unknown release, or with exact, not this album's edition under this id */
             404: {
                 headers: {
                     [name: string]: unknown;

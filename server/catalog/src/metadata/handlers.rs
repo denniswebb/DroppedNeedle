@@ -17,7 +17,7 @@ use super::error::CatalogError;
 use super::models::{
     AlbumArtistQuery, AlbumBasicInfo, AlbumEditionsResponse, AlbumLastFmQuery, AlbumTracksInfo,
     ArtistExtendedInfo, ArtistInfo, ArtistLastFmQuery, ArtistPurchaseOptionsResponse,
-    ArtistPurchaseQuery, ArtistReleases, DiscoveryQuery, LastFmAlbumEnrichment,
+    ArtistPurchaseQuery, ArtistReleases, DiscoveryQuery, EditionTracksQuery, LastFmAlbumEnrichment,
     LastFmArtistEnrichment, MoreByArtistResponse, OwnedReleases, PluginDetails,
     PurchaseOptionsResponse, ReleasesQuery, SimilarAlbumsResponse, SimilarArtistsResponse,
     TopAlbumsResponse, TopSongsResponse,
@@ -346,21 +346,27 @@ pub async fn album_editions(
     params(
         ("album_id" = String, Path, description = "Release-group MBID, or a library album id"),
         ("release_mbid" = String, Path, description = "Release MBID"),
+        EditionTracksQuery,
     ),
     responses(
         (status = 200, description = "Tracklist", body = AlbumTracksInfo),
-        (status = 400, description = "Not a MusicBrainz id"),
+        (status = 400, description = "Not a MusicBrainz id, or with exact, an album with no release group"),
         (status = 401, description = "Not authenticated"),
-        (status = 404, description = "Unknown release"),
+        (status = 404, description = "Unknown release, or with exact, not this album's edition under this id"),
         (status = 503, description = "MusicBrainz down"),
     )
 )]
 pub async fn edition_tracks(
     State(deps): State<CatalogDeps>,
     _user: User,
-    Path((_album, release)): Path<(String, String)>,
+    Path((album, release)): Path<(String, String)>,
+    ValidQuery(query): ValidQuery<EditionTracksQuery>,
 ) -> Answer<AlbumTracksInfo> {
-    answer(deps.catalog.edition_tracks(&release).await)
+    if query.exact.unwrap_or(false) {
+        answer(deps.catalog.exact_edition_tracks(&album, &release).await)
+    } else {
+        answer(deps.catalog.edition_tracks(&release).await)
+    }
 }
 
 /// Drop the album's cached upstream answers and rebuild the header.

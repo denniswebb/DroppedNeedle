@@ -166,6 +166,15 @@ impl GroupDetail {
 /// The cached projection of one release lookup. `None` is a miss.
 pub type ReleaseCore = Option<ReleaseDetail>;
 
+/// Which release a lookup answered and the release group it sits in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ReleaseMembership {
+    /// The release id MusicBrainz answered under.
+    release: String,
+    /// Its release group; absent when the answer named none.
+    group: Option<String>,
+}
+
 /// What album pages keep from one release.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReleaseDetail {
@@ -238,6 +247,14 @@ impl Catalog {
     fn release_key(&self, mbid: &str) -> CacheKey {
         let (_, namespace) = self.upstream().musicbrainz(RequestPriority::UserInitiated);
         CacheKey::new(Source::MusicBrainz, &[&namespace, "release", mbid])
+    }
+
+    fn membership_key(&self, mbid: &str) -> CacheKey {
+        let (_, namespace) = self.upstream().musicbrainz(RequestPriority::UserInitiated);
+        CacheKey::new(
+            Source::MusicBrainz,
+            &[&namespace, "release-membership", mbid],
+        )
     }
 
     /// Cache key of TheAudioDB's album art.
@@ -873,6 +890,63 @@ impl Catalog {
         })
     }
 
+    /// [`Self::edition_tracks`] for callers that must not be handed a
+    /// different edition: the tracklist only when MusicBrainz answers
+    /// `raw_release` under that same id (no merge redirect) and files it
+    /// under the album's release group. Anything else is
+    /// [`CatalogError::NotFound`], with no fallback to another release.
+    pub async fn exact_edition_tracks(
+        &self,
+        raw_album: &str,
+        raw_release: &str,
+    ) -> Result<AlbumTracksInfo, CatalogError> {
+        let group = self.album_id(raw_album).await?;
+        let release = checked_mbid(raw_release, "release")?;
+        let held = self
+            .release_membership(&release)
+            .await?
+            .ok_or(CatalogError::NotFound)?;
+        let same_release = held.release.eq_ignore_ascii_case(&release);
+        let same_group = held
+            .group
+            .is_some_and(|held| held.eq_ignore_ascii_case(&group));
+        if !(same_release && same_group) {
+            return Err(CatalogError::NotFound);
+        }
+        self.edition_tracks(&release).await
+    }
+
+    /// The id MusicBrainz answers a lookup of release `mbid` under, after
+    /// any redirect, and the release group it files that release under.
+    /// Cached like every release lookup; one call per release on a miss.
+    async fn release_membership(
+        &self,
+        mbid: &str,
+    ) -> Result<Option<ReleaseMembership>, CatalogError> {
+        let catalog = self.clone();
+        let id = mbid.to_owned();
+        self.cached(
+            &self.membership_key(mbid),
+            Policy::MUSICBRAINZ_ENTITY,
+            RequestPriority::UserInitiated,
+            move |priority| async move {
+                let (client, _) = catalog.upstream().musicbrainz(priority);
+                let found = client
+                    .lookup_release(&id, &["release-groups"], Criticality::IdentityCritical)
+                    .await
+                    .map_err(mb_error)?;
+                Ok(match found {
+                    None => Fetched::Missing,
+                    Some(lookup) => Fetched::Found(ReleaseMembership {
+                        release: lookup.entity.id,
+                        group: lookup.entity.release_group.map(|group| group.id),
+                    }),
+                })
+            },
+        )
+        .await
+    }
+
     /// `POST /albums/{album_id}/refresh`: drop the album's cached
     /// MusicBrainz, artwork and store answers, then rebuild the header.
     pub async fn album_refresh(&self, raw_id: &str) -> Result<AlbumBasicInfo, CatalogError> {
@@ -883,12 +957,12 @@ impl Catalog {
         if let Ok(Some(group)) = self.group_detail(&id).await {
             keys.push(self.group_key(&group.mbid));
             keys.push(self.audiodb_album_key(&group.mbid));
-            keys.extend(
-                group
-                    .releases
-                    .iter()
-                    .map(|release| self.release_key(&release.id)),
-            );
+            keys.extend(group.releases.iter().flat_map(|release| {
+                [
+                    self.release_key(&release.id),
+                    self.membership_key(&release.id),
+                ]
+            }));
             keys.extend(
                 region
                     .iter()

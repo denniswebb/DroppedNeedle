@@ -2428,6 +2428,56 @@ fn slskd_source_for(
     SlskdSource::new(Arc::new(repo), journal, targets)
 }
 
+/// The mount check samples slskd's newest finished downloads. Old records
+/// whose files were cleaned up long ago must not hide a mount that serves
+/// the current downloads, nor raise the "none are visible" advisory.
+#[tokio::test]
+async fn slskd_mount_check_samples_the_newest_finished_downloads() {
+    let mock = MockSlskd::start().await.expect("mock starts");
+    let dir = ScratchDir::new("slskd-mount-newest");
+    let mount = dir.join("downloads");
+    for track in ["01", "02", "03"] {
+        let remote = format!(r"@@music\Gone Album\{track} Gone.flac");
+        let started = format!("2026-01-01T10:00:{track}.0000000Z");
+        mock.inject_transfer(
+            "peer",
+            &remote,
+            9,
+            "Completed, Succeeded",
+            None,
+            Some(&started),
+        );
+    }
+    let album = mount.join("Fresh Album");
+    std::fs::create_dir_all(&album).expect("album dir");
+    std::fs::write(album.join("01 Fresh.flac"), b"flac-data").expect("track");
+    mock.inject_transfer(
+        "peer",
+        r"@@music\Fresh Album\01 Fresh.flac",
+        9,
+        "Completed, Succeeded",
+        None,
+        Some("2026-12-12T20:16:30.0000000Z"),
+    );
+    let repo = SlskdRepository::new(
+        SlskdClient::new(ReqwestSlskdHttp::new(
+            reqwest::Client::new(),
+            &mock.base_url(),
+            MOCK_API_KEY,
+        )),
+        &mock.base_url(),
+        MOCK_API_KEY,
+        mount,
+        DownloadPolicy::default(),
+    );
+    let diagnosis = repo.diagnose_downloads_mount().await;
+    assert_eq!(diagnosis.completed_downloads, 4);
+    assert!(
+        diagnosis.resolvable_downloads >= 1,
+        "the newest download resolves: {diagnosis:?}"
+    );
+}
+
 #[tokio::test]
 async fn slskd_discard_removes_enqueued_files_and_empty_folders_while_keeping_siblings() {
     let mock = MockSlskd::start().await.expect("mock starts");

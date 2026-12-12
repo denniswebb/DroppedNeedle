@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use droppedneedle_library::sound::front::{MelStream, PATCH_LEN};
-use droppedneedle_library::sound::{Analyser, Models, analyse_file};
+use droppedneedle_library::sound::{Analyser, Models, Unanalysed, analyse_file};
 use droppedneedle_library::tags::TrackFile;
 
 fn fixtures() -> PathBuf {
@@ -193,6 +193,24 @@ fn a_file_gives_the_references_vector_and_tags() {
             "{name}: largest tag difference {difference}"
         );
     }
+}
+
+/// An MP4 above 65,535 Hz whose sample entry states a rate of 0 (as older
+/// ffmpeg wrote it; the fixture is a 96 kHz AAC tone with that field
+/// zeroed) is refused as a file fault, which the pass keeps as
+/// undecodable, instead of panicking the whole pass.
+#[test]
+fn a_file_stating_a_zero_sample_rate_is_refused_not_a_panic() {
+    let models = Models::load().expect("models load");
+    let root = fixtures();
+    let path = root.join("sound/aac_96k_zero_rate.m4a");
+    let found = analyse_file(
+        TrackFile::new(&root, &path),
+        &models,
+        Instant::now() + Duration::from_secs(60),
+        &|| false,
+    );
+    assert!(matches!(found, Err(Unanalysed::Front(_))), "{found:?}");
 }
 
 /// When a sound pass finds no due tracks (`finish_pass`), it releases the

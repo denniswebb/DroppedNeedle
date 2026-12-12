@@ -1037,7 +1037,20 @@ fn read_one(track: &sql::DueTrack, models: &Models, stop: &dyn Fn() -> bool) -> 
             missing: false,
         };
     }
-    let found = analyse_file(file, models, Instant::now() + FILE_BUDGET, stop);
+    // A decoder or resampler that panics on one file's bytes costs that
+    // file, not the pass: the batch's other results and every later file
+    // still count.
+    let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        analyse_file(file, models, Instant::now() + FILE_BUDGET, stop)
+    }))
+    .unwrap_or_else(|_| {
+        tracing::warn!(
+            track_id = track.id,
+            path = %file.path().display(),
+            "a file's sound analysis panicked; it is kept as undecodable"
+        );
+        Err(Unanalysed::Undecodable)
+    });
     if matches!(found, Err(Unanalysed::Stopped)) {
         return Read::Stopped;
     }

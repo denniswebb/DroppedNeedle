@@ -439,10 +439,14 @@ impl<T: SlskdHttp> SlskdRepository<T> {
                 };
             }
         };
-        let completed: Vec<&SlskdTransfer> = transfers
+        let mut completed: Vec<&SlskdTransfer> = transfers
             .iter()
             .filter(|transfer| state_flags(&transfer.state).contains("succeeded"))
             .collect();
+        // Newest first: DroppedNeedle removes the files of downloads it has
+        // settled, and slskd keeps old records long after their files are
+        // gone, so only recent ones say whether the mount is right.
+        completed.sort_by(|a, b| began_at(b).cmp(&began_at(a)));
         if completed.is_empty() {
             return MountDiagnosis {
                 supported: true,
@@ -689,6 +693,15 @@ pub fn state_flags(state: &str) -> HashSet<String> {
         .filter(|flag| !flag.is_empty())
         .map(|flag| flag.to_lowercase())
         .collect()
+}
+
+/// When a transfer began, as slskd stamps it: started, else requested.
+/// slskd writes every stamp in one ISO 8601 form, so they order as text.
+fn began_at(transfer: &SlskdTransfer) -> Option<&str> {
+    transfer
+        .started_at
+        .as_deref()
+        .or(transfer.requested_at.as_deref())
 }
 
 fn is_completed_succeeded(transfer: &SlskdTransfer) -> bool {

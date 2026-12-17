@@ -78,7 +78,7 @@ fn write_wav(path: &Path, seconds: u32) {
     let mut second = vec![0u8; RATE as usize * 6];
     let mut phase = 0.0f64;
     for at in 0..seconds {
-        for (frame, bytes) in second.chunks_exact_mut(6).enumerate() {
+        for (frame, bytes) in second.as_chunks_mut::<6>().0.iter_mut().enumerate() {
             let time = f64::from(at) + frame as f64 / f64::from(RATE);
             phase += std::f64::consts::TAU * (220.0 + 30.0 * time) / f64::from(RATE);
             let left = ((0.4 * phase.sin()) * 8_388_607.0) as i32;

@@ -1548,6 +1548,52 @@ async fn the_edition_cover_is_the_releases_archive_front_only() {
     );
 }
 
+/// An original over the size limit whose 1200 rendition fails too is not
+/// taken for "no cover": a rendition the archive never made leaves the other
+/// sizes to be asked for, and one it could not send is asked for again. An
+/// original within the limit is used as it is, with no second call.
+#[tokio::test]
+async fn a_too_large_original_without_a_1200_is_not_a_missing_cover() {
+    use droppedneedle_catalog::artwork::{CoverPending, MAX_REMOTE_BYTES};
+    use droppedneedle_providers::RequestPriority;
+    const NO_1200: &str = "0a1b2c3d-0000-4000-8000-0000000000e1";
+    const DOWN_1200: &str = "0a1b2c3d-0000-4000-8000-0000000000e2";
+    const FITS: &str = "0a1b2c3d-0000-4000-8000-0000000000e3";
+    let front = |mbid: &str| format!("{COVER_ART_ARCHIVE_BASE}/release/{mbid}/front");
+    let png: &[(&str, &str)] = &[("content-type", "image/png")];
+    let rig = rig(None).await;
+    let wire = &rig.archive.wire;
+    for (mbid, status) in [(NO_1200, 404), (DOWN_1200, 500)] {
+        wire.answer(&front(mbid), 200, png, vec![0u8; MAX_REMOTE_BYTES + 1]);
+        wire.answer(&format!("{}-1200", front(mbid)), status, &[], "");
+    }
+    wire.answer(&format!("{}-500", front(NO_1200)), 200, png, PNG_BYTES);
+    let mut largest = PNG_BYTES.to_vec();
+    largest.resize(MAX_REMOTE_BYTES, 0);
+    wire.answer(&front(FITS), 200, png, largest.clone());
+    let service = rig.service(true);
+    let edition = |mbid| service.edition_front_cover(mbid, RequestPriority::ImageFetch);
+
+    assert_eq!(edition(NO_1200).await, Ok(None));
+    let (status, _, body) = get(
+        Rig::router(service.clone()),
+        &format!("/api/v3/covers/release/{NO_1200}?size=500"),
+    )
+    .await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, PNG_BYTES));
+
+    assert_eq!(edition(DOWN_1200).await, Err(CoverPending));
+
+    let fits = edition(FITS).await.expect("answered").expect("a cover");
+    assert!(fits.bytes == largest, "the original itself");
+    let calls = rig.archive.calls();
+    assert_eq!(
+        calls.iter().filter(|url| url.contains(FITS)).count(),
+        1,
+        "{calls:?}"
+    );
+}
+
 /// An artist image source that names no picture: these tests read album
 /// covers only.
 struct NoArtistImages;

@@ -1620,6 +1620,17 @@ async fn fetch_and_store(
             };
             Fetched::Found(archive_cover(art.bytes, art.content_type, hash))
         }
+        // The original is there but could not be used, so a 1200 rendition
+        // the archive never made says nothing about the other sizes.
+        Ok(None)
+            if size == DownloadSize::Size1200
+                && cache.knows_missing(&caa_key(entity, mbid, DownloadSize::Full)) =>
+        {
+            cache
+                .put_miss_if_generation(key, key_gen, UNUSABLE_TTL_SECS)
+                .await;
+            Fetched::Missing
+        }
         Ok(None) => {
             cache
                 .put_miss_if_generation(key, key_gen, MISS_TTL_SECS)

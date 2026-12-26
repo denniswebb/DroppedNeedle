@@ -2791,6 +2791,64 @@ mod tests {
         assert!(plan_empty.updates.field(TagField::Date).is_none());
     }
 
+    /// Library Management plans a live album's concert date, which a
+    /// tagging script and a person's own value both still replace.
+    #[test]
+    fn a_script_and_an_override_win_over_the_concert_date() {
+        let (mut release, _) = classical();
+        release.title = "2003-10-22: Benaroya Hall, Seattle, WA, USA".to_owned();
+        release.secondary_types = vec!["Live".to_owned()];
+        release.original_date = Some("2004-05-01".to_owned());
+        let settings = settings::initial_settings();
+        let mut pinned = pin(&settings, settings::EVERYTHING_PROFILE_ID, None).expect("pinned");
+        let doc: TagDocument = serde_json::from_value(serde_json::json!({
+            "managed": {"original_date": ["2004-05-01"]},
+            "custom": {}
+        }))
+        .expect("document");
+        let planned = |pinned: &PinnedProfile, overrides: &Overrides| {
+            plan_tags(
+                pinned,
+                &CompiledScripts::new(pinned),
+                &FileInput {
+                    release: &release,
+                    track: &release.tracks[0],
+                    doc: &doc,
+                    format: "flac",
+                    id3v23: false,
+                    writable: true,
+                    overrides,
+                    extras: &AlbumExtras::default(),
+                    track_id: "track",
+                    lyrics: &LyricsAnswer::Off,
+                },
+            )
+            .expect("planned")
+            .updates
+            .field(TagField::OriginalDate)
+            .cloned()
+        };
+        let none = Overrides::default();
+        assert_eq!(planned(&pinned, &none), Some(vec!["2003-10-22".to_owned()]));
+        pinned.tagging_scripts = vec![TaggingScript {
+            id: "script".to_owned(),
+            name: "Own date".to_owned(),
+            source: "set original_date = \"1999-01-02\"".to_owned(),
+            revision: "1".to_owned(),
+            ..TaggingScript::default()
+        }];
+        assert_eq!(planned(&pinned, &none), Some(vec!["1999-01-02".to_owned()]));
+        let own = Overrides {
+            revision: 1,
+            fields: vec![(
+                TagField::OriginalDate,
+                "replace".to_owned(),
+                vec!["1998-03-04".to_owned()],
+            )],
+        };
+        assert_eq!(planned(&pinned, &own), Some(vec!["1998-03-04".to_owned()]));
+    }
+
     /// ID3v2.3 keeps only the year of the original date (`TORY`), and
     /// only the year of a date with a month but no day (`TYER`). Once the
     /// file holds that form, a second plan finds nothing to change, and

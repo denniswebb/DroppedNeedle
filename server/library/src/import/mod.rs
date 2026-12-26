@@ -499,6 +499,7 @@ impl Imports {
             release: initial_release,
             registry: &registry,
             script: &script,
+            db: &self.db,
             task_dir: &task_dir,
             local,
             left_out: &left_out,
@@ -539,6 +540,7 @@ impl Imports {
             release,
             registry: &registry,
             script: &script,
+            db: &self.db,
             task_dir: &task_dir,
             local,
             left_out: &left_out,
@@ -1007,13 +1009,17 @@ impl Imports {
         early_folders: &[Option<(String, String)>],
     ) -> Result<(LibraryRoot, Vec<String>), ImportError> {
         let fault = |message: String| ImportError::LocalFault(message);
+        // A failed read says nothing about a folder: it stops the import
+        // rather than passing the files on to the next one.
+        let unread = std::cell::RefCell::new(None);
+        let readable = || unread.take().map_or(Ok(()), Err);
         let render_logged = |root: &LibraryRoot| {
             prepared
                 .sources
                 .iter()
                 .zip(prepared.formats.iter().zip(&prepared.headers))
                 .map(|((_, track, _), (format, header))| {
-                    render_dest_name(ctx.script, ctx.release, root, track, *format, header)
+                    render_dest_name(ctx, root, track, *format, header)
                 })
                 .collect::<Result<Vec<String>, ImportError>>()
                 .inspect_err(|error| {
@@ -1022,6 +1028,9 @@ impl Imports {
                         ?error,
                         "an import skips a folder the naming script gives no path in"
                     );
+                    if !matches!(error, ImportError::NamingScript(_)) {
+                        unread.replace(Some(error.clone()));
+                    }
                 })
         };
         let usable: Vec<&LibraryRoot> = ctx
@@ -1064,6 +1073,7 @@ impl Imports {
                     })
             })
             .flatten();
+        readable()?;
         let (root, dests) = match tagged {
             Some(chosen) => chosen,
             None => {
@@ -1089,6 +1099,7 @@ impl Imports {
                         None => Some((*root, dests)),
                     }
                 });
+                readable()?;
                 chosen.ok_or_else(|| {
                     refused.unwrap_or_else(|| fault("no library root takes imports".to_owned()))
                 })?
@@ -1958,19 +1969,25 @@ impl Imports {
                 embedded_blobs = blobs;
             }
             let dest_rel = if names_path {
-                match render_profile_dest(
-                    &pinned,
-                    &effective_release,
-                    root,
-                    &placement.track,
-                    &placement.dest_rel,
-                    placement.format,
-                    &placement.header,
-                    &tag_plan.desired,
-                ) {
-                    Ok(rendered) => rendered,
-                    Err(_) => return Ok((None, None)),
-                }
+                let render = |fields: &BTreeMap<String, Vec<String>>| {
+                    render_profile_dest(
+                        &pinned,
+                        &effective_release,
+                        root,
+                        &placement.track,
+                        &placement.dest_rel,
+                        placement.format,
+                        &placement.header,
+                        fields,
+                    )
+                };
+                let Ok(rendered) = render(&tag_plan.desired) else {
+                    return Ok((None, None));
+                };
+                let by_group =
+                    super::tags::picard::with_group_date(&effective_release, &tag_plan.desired)
+                        .and_then(|fields| render(&fields).ok());
+                filed_dest(&self.db, &root.id, rendered, by_group)?
             } else {
                 placement.dest_rel.clone()
             };
@@ -2649,6 +2666,7 @@ struct ImportPlanContext<'a> {
     release: &'a Release,
     registry: &'a RootRegistry,
     script: &'a str,
+    db: &'a Db,
     task_dir: &'a str,
     local: Option<&'a LocalOnlyAlbum>,
     left_out: &'a [String],
@@ -2790,8 +2808,7 @@ struct PublishInput<'a> {
 }
 
 fn render_dest_name(
-    script: &str,
-    release: &Release,
+    ctx: &ImportPlanContext<'_>,
     root: &LibraryRoot,
     track: &super::matching::ReleaseTrack,
     format: AudioFormat,
@@ -2801,12 +2818,53 @@ fn render_dest_name(
         disc: track.disc.max(1),
         ..track.clone()
     };
-    naming::render(
-        script,
-        &naming::variables(release, &named, format.as_str(), header),
-        &root.path.to_string_lossy(),
-    )
-    .map_err(|error| ImportError::NamingScript(error.to_string()))
+    let render = |fields: &BTreeMap<String, Vec<String>>| {
+        naming::render(
+            ctx.script,
+            &naming::variables_of(fields, ctx.release, &named, format.as_str(), header),
+            &root.path.to_string_lossy(),
+        )
+    };
+    let fields = super::tags::picard::release_tags(ctx.release, &named);
+    let dest = render(&fields).map_err(|error| ImportError::NamingScript(error.to_string()))?;
+    let by_group = super::tags::picard::with_group_date(ctx.release, &fields)
+        .and_then(|fields| render(&fields).ok());
+    filed_dest(ctx.db, &root.id, dest, by_group)
+}
+
+/// Where a file named `dest` goes when its live album may already be filed
+/// by its release group's date (`by_group`): there while that folder holds
+/// music and the concert date's holds none, so a change of year never
+/// splits an album no join was found for.
+fn filed_dest(
+    db: &Db,
+    root_id: &str,
+    dest: String,
+    by_group: Option<String>,
+) -> Result<String, ImportError> {
+    let Some(by_group) = by_group else {
+        return Ok(dest);
+    };
+    let folder = super::scan::naming::album_folder(&dest);
+    let filed = super::scan::naming::album_folder(&by_group);
+    if folder == filed || filed == "." {
+        return Ok(dest);
+    }
+    // Which of the two folders holds the album must agree, so both are read
+    // in this closure.
+    let stays = db
+        .read_blocking("import.filed_folder", |conn| {
+            let holds = |folder: &str| {
+                conn.query_row(
+                    sql::FOLDER_HOLDS_TRACKS.text(),
+                    rusqlite::params![root_id, format!("{folder}/")],
+                    |row| row.get::<_, bool>(0),
+                )
+            };
+            Ok::<_, PublishError>(holds(&filed)? && !holds(&folder)?)
+        })
+        .map_err(store_fault)?;
+    Ok(if stays { by_group } else { dest })
 }
 
 /// A joined file goes beside its copy's files, named as the script names it.
@@ -2915,8 +2973,7 @@ fn finalize_root_and_policies(
                     .zip(folders)
                     .map(|(placement, folder)| {
                         let rendered = render_dest_name(
-                            ctx.script,
-                            ctx.release,
+                            ctx,
                             other,
                             &placement.track,
                             placement.format,

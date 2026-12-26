@@ -553,7 +553,7 @@ pub fn extract_live_date(text: &str) -> Option<(u16, u8, u8)> {
     None
 }
 
-fn max_day_for_month(year: u16, month: u8) -> u8 {
+pub(crate) fn max_day_for_month(year: u16, month: u8) -> u8 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,

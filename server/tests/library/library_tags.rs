@@ -4431,6 +4431,80 @@ fn m4a_atoms_lofty_cannot_read_survive_a_save() {
     assert_eq!(held(&m4a), planted);
 }
 
+/// lofty knows a freeform by its name without case and hands it back under
+/// its own spelling. A save keeps the file's spelling, adds no second copy,
+/// and an edit of the field lands on the name the file uses.
+#[test]
+fn m4a_freeform_names_keep_their_case() {
+    use lofty::config::{ParseOptions, WriteOptions};
+    use lofty::file::AudioFile as _;
+    use lofty::mp4::{Atom, AtomData, AtomIdent, Mp4File};
+    use lofty::tag::TagExt as _;
+    use tags::save::{PictureSpec, read_document, save_tags_with_pictures};
+    let (_scratch, m4a) = temp_copy("management_full.m4a", "freeform-case");
+    let mut file =
+        Mp4File::read_from(&mut std::fs::File::open(&m4a).unwrap(), ParseOptions::new()).unwrap();
+    let mut ilst = file.ilst_mut().unwrap().clone();
+    let planted: [(&str, &str, &[&str]); 5] = [
+        ("ORIGINALDATE", "originaldate", &["1991-11-12"]),
+        ("LABEL", "Label", &["Epic", "Legacy"]),
+        ("BARCODE", "barcode", &["0123"]),
+        (
+            "replaygain_track_gain",
+            "REPLAYGAIN_TRACK_GAIN",
+            &["-7.00 dB"],
+        ),
+        ("MusicBrainz Album Id", "MUSICBRAINZ ALBUM ID", &["an id"]),
+    ];
+    for (known, spelled, values) in planted {
+        let ident = |name: &'static str| AtomIdent::Freeform {
+            mean: "com.apple.iTunes".into(),
+            name: name.into(),
+        };
+        ilst.remove(&ident(known)).for_each(drop);
+        let data = values.iter().map(|value| AtomData::UTF8((*value).into()));
+        ilst.insert(Atom::from_collection(ident(spelled), data.collect()).unwrap());
+    }
+    ilst.save_to_path(&m4a, WriteOptions::new()).unwrap();
+    let tags_but_cover = |path: &Path| -> Vec<(AtomView, Vec<u32>)> {
+        mp4_atoms(path)
+            .into_iter()
+            .filter(|atom| &atom.kind != b"covr")
+            .map(|mut atom| {
+                // A number pair's trailing filler varies by writer.
+                if matches!(&atom.kind, b"trkn" | b"disk") {
+                    atom.data.iter_mut().for_each(|data| data.truncate(6));
+                }
+                ((atom.kind.to_vec(), atom.name, atom.data), atom.types)
+            })
+            .collect()
+    };
+    let before = tags_but_cover(&m4a);
+    let audio = audio_bytes(&m4a);
+    for (_, spelled, values) in planted {
+        assert_eq!(mp4_freeform(&m4a, spelled), values);
+    }
+
+    let cover = PictureSpec {
+        kind: 3,
+        mime: "image/png".to_owned(),
+        description: String::new(),
+        data: b"\x89PNG\r\n\x1a\nnew cover".to_vec(),
+        info: None,
+    };
+    save_tags_with_pictures(&m4a, &[], Some(std::slice::from_ref(&cover))).expect("cover saves");
+    assert_eq!(tags_but_cover(&m4a), before);
+    let pictures = read_document(track_file(&m4a)).unwrap().pictures;
+    assert_eq!(pictures.len(), 1);
+    assert_eq!(pictures[0].data, cover.data);
+
+    let date = TagEdit::new(TagField::OriginalDate, texts(&["1991"]));
+    tags::save_tags(&m4a, &[date]).expect("date saves");
+    assert_eq!(mp4_freeform(&m4a, "originaldate"), ["1991"]);
+    assert!(mp4_freeform(&m4a, "ORIGINALDATE").is_empty());
+    assert_eq!(audio_bytes(&m4a), audio);
+}
+
 // ---------------------------------------------------------------------------
 // Save wrapper: frames lofty would re-encode go back byte for byte
 // ---------------------------------------------------------------------------

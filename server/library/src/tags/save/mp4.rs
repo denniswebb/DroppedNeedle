@@ -814,7 +814,9 @@ fn atom_items(atoms: &[Mp4AtomTruth]) -> BTreeMap<[u8; 4], Vec<TypedItem>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LeftAlone, Mp4AtomTruth, mp4_data_item, mp4_listing};
+    use super::{
+        LeftAlone, MP4_MEAN, Mp4AtomTruth, Mp4Item, mp4_data_item, mp4_listing, verify_mp4,
+    };
 
     /// An item whose UTF-8 data is empty is left alone as empty, not as a
     /// value that is not text; one holding real bytes still is.
@@ -829,5 +831,25 @@ mod tests {
         let left_alone = mp4_listing(&atoms, false).1;
         assert_eq!(left_alone.get("mp4:zzz1"), Some(&LeftAlone::Empty));
         assert_eq!(left_alone.get("mp4:zzz2"), Some(&LeftAlone::NotText));
+    }
+
+    /// A freeform's name counts in the check after a save: one that comes
+    /// back in another case, or a second time, is refused.
+    #[test]
+    fn a_freeform_in_another_case_is_a_mismatch() {
+        let freeform = |name: &str| Mp4AtomTruth {
+            kind: *b"----",
+            items: vec![Mp4Item::Freeform {
+                mean: MP4_MEAN.to_owned(),
+                name: name.to_owned(),
+                data: b"1991".to_vec(),
+            }],
+            types: vec![Some(1)],
+        };
+        let before = [freeform("originaldate")];
+        let check = |after: &[Mp4AtomTruth]| verify_mp4(Some(&before), Some(after), &[], true);
+        assert!(check(&before).is_ok());
+        assert!(check(&[freeform("ORIGINALDATE")]).is_err());
+        assert!(check(&[freeform("originaldate"), freeform("ORIGINALDATE")]).is_err());
     }
 }

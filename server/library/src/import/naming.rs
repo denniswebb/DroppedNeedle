@@ -4,6 +4,8 @@
 //! import writes. The same release and script give the same path here and
 //! in a management preview with default path settings.
 
+use std::collections::BTreeMap;
+
 use droppedneedle_kernel::runtime_config::sections::PathCompatibilitySettings;
 use droppedneedle_kernel::runtime_config::settings_error::SettingsError;
 use serde::{Deserialize, Serialize};
@@ -27,7 +29,23 @@ pub fn variables(
     format: &str,
     header: &HeaderInfo,
 ) -> Variables {
-    let fields = release_tags(release, track);
+    variables_of(
+        &release_tags(release, track),
+        release,
+        track,
+        format,
+        header,
+    )
+}
+
+/// [`variables`] over tags already worked out.
+pub fn variables_of(
+    fields: &BTreeMap<String, Vec<String>>,
+    release: &Release,
+    track: &ReleaseTrack,
+    format: &str,
+    header: &HeaderInfo,
+) -> Variables {
     let medium = release
         .media
         .iter()
@@ -51,7 +69,7 @@ pub fn variables(
         primary_album_artist: primary_album_artist(release, &ArtistNaming::credited())
             .unwrap_or_default(),
     };
-    naming_variables(&fields, &facts)
+    naming_variables(fields, &facts)
 }
 
 /// The relative path `script` gives a file under the root at `root`,

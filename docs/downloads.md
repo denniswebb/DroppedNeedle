@@ -77,6 +77,8 @@ Downloads and drop imports are filed at the path the import naming script gives 
 {albumartist}/{album}{conditional(is_empty(slice(default(original_date, date), 0, 4)), "", concat(" (", slice(default(original_date, date), 0, 4), ")"))}/{disc:02d}{track:02d} {title}.{ext}
 ```
 
+A live album whose title names the day of the concert has that day as its original date (see [Rules, presets and the live receipt](library-management.md#rules-presets-and-the-live-receipt)), so a new one is filed under the year of the concert. An album already filed under the year it came out keeps its folder: later tracks and better copies go there too.
+
 Every value, function and path rule is in [Naming and tagging scripts](library-management.md#naming-and-tagging-scripts), with recipes and a table for Lidarr's tokens; Settings > Library links to it ("Script reference"). Under the box, the path an example track would get changes as you type, on three sample albums, with blocks to add values and ready-made pieces at the cursor. The script's file name must end in `.{ext}`, and the import always uses the default path settings. Saving checks the script against the first sample. A script that leaves a folder name empty for some album stops that import with the reason "The import naming script gave no usable path": fix the script, then retry the import.
 
 ## Held files

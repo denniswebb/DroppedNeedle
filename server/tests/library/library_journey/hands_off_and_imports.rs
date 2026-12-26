@@ -4484,6 +4484,190 @@ async fn a_join_lands_beside_its_copy() {
     );
 }
 
+/// A live album filed under its release group's year keeps that folder once
+/// its original date is the concert's: for a later track that joins it, one
+/// no join is found for because the match is unconfirmed, and a better copy
+/// of a track. A new album goes in the concert year's folder. Both hold with
+/// automatic management naming the files, and Organize then moves the whole
+/// album.
+#[tokio::test]
+async fn a_live_album_keeps_its_folder_when_its_concert_was_another_year() {
+    use droppedneedle_kernel::runtime_config::secret_sections::TypedLibrary;
+    use droppedneedle_library::import::{
+        DownloadImport, ImportOrigin, ImportSource, ImportedAlbum,
+    };
+    use droppedneedle_library::matching::model::ReleaseRelations;
+    use droppedneedle_library::test_support::ScriptedEnrichment;
+
+    const NAMING: &str =
+        "{albumartist}/{album} ({slice(default(original_date, date), 0, 4)})/{track:02d}.{ext}";
+    let live = |mut release: Release, show: &str| {
+        release.title = format!("{show}: Benaroya Hall");
+        release.original_date = Some("2004-05-01".to_owned());
+        release.date = Some("2004-05-11".to_owned());
+        release.primary_type = Some("Album".to_owned());
+        release.secondary_types = vec!["Live".to_owned()];
+        release
+    };
+    // The same release as it was filed before: by its group's date.
+    let before = |release: &Release| Release {
+        secondary_types: Vec::new(),
+        ..release.clone()
+    };
+
+    for automatic in [false, true] {
+        let scripted = Arc::new(ScriptedEnrichment::default());
+        *scripted.relations.lock().expect("relations") = Some(ReleaseRelations::default());
+        let managed = ManagedLibrary::scripted(
+            &format!("lib-import-concert-year-{automatic}"),
+            |profile| {
+                profile.genres.enabled = false;
+                profile.artwork.embedded_enabled = false;
+                profile.artwork.external_enabled = false;
+                profile.organization.move_enabled = true;
+                profile.organization.rename_enabled = true;
+            },
+            scripted,
+        )
+        .await;
+        managed.edit_settings(|settings| {
+            for script in &mut settings.naming_scripts {
+                script.source = NAMING.to_owned();
+                script.revision = format!("{}-concert", script.revision);
+            }
+        });
+        managed
+            .library
+            .settings
+            .store()
+            .update_secret_blocking::<TypedLibrary, String, _>(|stored| {
+                let mut library = stored.into_inner();
+                library.naming_script = NAMING.to_owned();
+                Ok(library)
+            })
+            .expect("import script saved");
+        if automatic {
+            managed.activate().await;
+            managed.set_automatic(false, true);
+        }
+        let import = |release: &Release, track: usize, replaces: Vec<String>| {
+            let task = format!("task-{}-{track}-{}", release.id, replaces.len());
+            let source = managed.scratch.join(format!("incoming/{task}.flac"));
+            std::fs::create_dir_all(source.parent().expect("parent")).expect("mkdir");
+            std::fs::copy(fixtures_dir().join("flac_full_01.flac"), &source).expect("planted");
+            let imports = managed.library.imports.clone();
+            let request = DownloadImport {
+                task_id: task,
+                origin: ImportOrigin::Download,
+                staging: None,
+                release: release.clone(),
+                files: vec![ImportSource {
+                    path: source,
+                    track,
+                    replaces,
+                    set_aside: false,
+                }],
+                extras: Vec::new(),
+                actor: None,
+            };
+            async move {
+                tokio::task::spawn_blocking(move || imports.import_download(&request))
+                    .await
+                    .expect("import runs")
+                    .expect("imported")
+            }
+        };
+        let folder = |imported: &ImportedAlbum| {
+            assert!(imported.skipped.is_empty(), "{:?}", imported.skipped);
+            imported.paths[0]
+                .parent()
+                .and_then(Path::file_name)
+                .expect("album folder")
+                .to_string_lossy()
+                .into_owned()
+        };
+        let original = |path: &Path| {
+            droppedneedle_library::tags::read_fields(track_file(path))
+                .expect("tags read")
+                .get(&droppedneedle_library::tags::TagField::OriginalDate)
+                .cloned()
+        };
+
+        let release = live(chosen_release(4), "2003-10-22");
+        let first = import(&before(&release), 0, Vec::new()).await;
+        let filed = "2003-10-22_ Benaroya Hall (2004)";
+        assert_eq!(folder(&first), filed, "automatic {automatic}");
+
+        let joined = import(&release, 1, Vec::new()).await;
+        assert_eq!(folder(&joined), filed, "a later track joins");
+        assert_eq!(joined.album_id, first.album_id);
+
+        managed
+            .db()
+            .execute(
+                "INSERT INTO library_album_match_state \
+                 (local_album_id, state, reason_code, candidates_json, updated_at) \
+                 VALUES (?1, 'unconfirmed', 'LOW_CONFIDENCE', '[]', 0)",
+                [&first.album_id],
+            )
+            .expect("match flagged");
+        let unjoined = import(&release, 2, Vec::new()).await;
+        assert_eq!(folder(&unjoined), filed, "a later track with no join");
+        assert_eq!(unjoined.album_id, first.album_id);
+        assert_eq!(
+            original(&unjoined.paths[0]),
+            Some(vec!["2003-10-22".to_owned()]),
+            "the kept folder does not change the tag"
+        );
+
+        let old: String = managed
+            .db()
+            .query_row(
+                "SELECT id FROM local_tracks WHERE file_path = ?1",
+                [first.paths[0].to_string_lossy()],
+                |row| row.get(0),
+            )
+            .expect("first track");
+        let upgraded = import(&release, 0, vec![old]).await;
+        assert_eq!(folder(&upgraded), filed, "a better copy");
+        assert_eq!(upgraded.album_id, first.album_id);
+
+        // Organize takes the album to the concert year whole.
+        managed
+            .db()
+            .execute(
+                "DELETE FROM library_album_match_state WHERE local_album_id = ?1",
+                [&first.album_id],
+            )
+            .expect("match settled");
+        managed.run_album(&first.album_id, "organize").await;
+        let folders = texts(
+            &managed.db(),
+            "SELECT DISTINCT relative_path FROM local_tracks \
+             WHERE availability = 'indexed' ORDER BY relative_path",
+        );
+        let moved = "Chosen Artist/2003-10-22_ Benaroya Hall (2003)";
+        assert_eq!(
+            folders,
+            ["01", "02", "03"].map(|n| format!("{moved}/{n}.flac")),
+            "automatic {automatic}"
+        );
+
+        let mut other = live(chosen_release(1), "2002-12-31");
+        other.id = "0a000000-0000-4000-8000-0000000000aa".to_owned();
+        other.release_group_id = "0a000000-0000-4000-8000-0000000000ab".to_owned();
+        other.tracks[0].id = "0a000000-0000-4000-8000-0000000000ac".to_owned();
+        other.tracks[0].recording_id = "0a000000-0000-4000-8000-0000000000ad".to_owned();
+        let new = import(&other, 0, Vec::new()).await;
+        assert_eq!(
+            folder(&new),
+            "2002-12-31_ Benaroya Hall (2002)",
+            "a new album"
+        );
+        assert_eq!(original(&new.paths[0]), Some(vec!["2002-12-31".to_owned()]));
+    }
+}
+
 /// "Get missing tracks" placing a file on the edition a person chose takes
 /// that choice's Undo away: its record knows nothing of the new file and
 /// would take it off its track. A scan that joins nothing leaves the Undo.

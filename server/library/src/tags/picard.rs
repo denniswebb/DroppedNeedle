@@ -12,6 +12,7 @@ use crate::matching::model::{
     ArtistAlias, ArtistName, ArtistNames, CreditedArtist, RecordingRelations, Release,
     ReleaseTrack, RoleCredit, VARIOUS_ARTISTS_MBID,
 };
+use crate::matching::strings::max_day_for_month;
 use droppedneedle_kernel::runtime_config::sections::{ArtistCreditSettings, ArtistStandardization};
 
 /// How artist names are written, the way Picard 2.13.3 does it
@@ -324,7 +325,9 @@ pub fn named_release_tags(
     put(TagField::Date, one(release.date.as_deref()));
     put(
         TagField::OriginalDate,
-        one(release.original_date.as_deref()),
+        one(concert_date(release)
+            .or_else(|| release.original_date.clone())
+            .as_deref()),
     );
     put(
         TagField::ReleaseStatus,
@@ -358,6 +361,100 @@ pub fn named_release_tags(
     put(TagField::MusicBrainzArtistId, ids(track_artists));
     put(TagField::MusicBrainzAlbumArtistId, ids(&release.artists));
     (tags, unresolved)
+}
+
+/// Three or more numbers written as one date would be, whatever the
+/// separator: the spelling MusicBrainz titles use is U+2010.
+static NUMBER_CHAIN: LazyLock<Option<regex::Regex>> = LazyLock::new(|| {
+    regex::Regex::new(r"[0-9]+(?:[-\u{2010}-\u{2015}\u{2212}/._][0-9]+){2,}").ok()
+});
+
+/// A second day right after a date: "2003-10-22 & 23", "2003-10-22 - 24".
+/// Written without `\s`, `\b` or `(?i)`, which need features of the regex
+/// crate this crate does not ask for.
+static SECOND_DAY: LazyLock<Option<regex::Regex>> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"^ *(?:[-\u{2010}-\u{2015}\u{2212}/._&+,]|[Aa][Nn][Dd] |[Tt][Oo] ) *[0-9]{1,2}(?:[^0-9A-Za-z]|$)",
+    )
+    .ok()
+});
+
+/// The one full date a live album's title names, as `YYYY-MM-DD`: year,
+/// month and day, in that order, with one kind of separator. `None` when
+/// the title could mean anything else: another date, an impossible one, a
+/// run of days, or numbers in another order.
+fn only_full_date(title: &str) -> Option<String> {
+    let mut only: Option<String> = None;
+    for chain in NUMBER_CHAIN.as_ref()?.find_iter(title) {
+        let text = chain.as_str();
+        let separator = text.chars().find(|c| !c.is_ascii_digit())?;
+        let parts: Vec<&str> = text.split(separator).collect();
+        let [year, month, day] = parts.as_slice() else {
+            return None;
+        };
+        if year.len() != 4 || month.len() > 2 || day.len() > 2 {
+            return None;
+        }
+        let date = (
+            year.parse::<u16>().ok()?,
+            month.parse::<u8>().ok()?,
+            day.parse::<u8>().ok()?,
+        );
+        let possible = (1900..=2100).contains(&date.0)
+            && (1..=12).contains(&date.1)
+            && (1..=max_day_for_month(date.0, date.1)).contains(&date.2);
+        if !possible || SECOND_DAY.as_ref()?.is_match(&title[chain.end()..]) {
+            return None;
+        }
+        let date = format!("{:04}-{:02}-{:02}", date.0, date.1, date.2);
+        if only.as_ref().is_some_and(|other| *other != date) {
+            return None;
+        }
+        only = Some(date);
+    }
+    only
+}
+
+/// The day a live album was played, when its release group is typed Live
+/// and its title names exactly one full date.
+fn concert_date(release: &Release) -> Option<String> {
+    release
+        .secondary_types
+        .iter()
+        .any(|kind| kind.eq_ignore_ascii_case("live"))
+        .then(|| only_full_date(&release.title))
+        .flatten()
+}
+
+/// `fields` with the release group's first release date in place of the
+/// concert date: what the album was filed by before live albums took
+/// their concert's. `None` when that changes nothing. An ID3v2.3 file's
+/// planned date is a year, so the group's is cut to match.
+pub fn with_group_date(
+    release: &Release,
+    fields: &BTreeMap<String, Vec<String>>,
+) -> Option<BTreeMap<String, Vec<String>>> {
+    let concert = concert_date(release)?;
+    let name = TagField::OriginalDate.name();
+    let [held] = fields.get(name)?.as_slice() else {
+        return None;
+    };
+    if held.is_empty() || !concert.starts_with(held.as_str()) {
+        return None;
+    }
+    let group = release
+        .original_date
+        .as_deref()
+        .map(|date| date.get(..held.len()).unwrap_or(date));
+    if group == Some(held) {
+        return None;
+    }
+    let mut fields = fields.clone();
+    match group {
+        Some(date) => fields.insert(name.to_owned(), vec![date.to_owned()]),
+        None => fields.remove(name),
+    };
+    Some(fields)
 }
 
 fn ids(artists: &[CreditedArtist]) -> Vec<String> {
@@ -551,6 +648,85 @@ mod tests {
             names.iter().map(|name| (*name).to_owned()).collect(),
             sort.to_owned(),
         ))
+    }
+
+    /// A title gives a date only when it can mean one day and no other.
+    #[test]
+    fn only_full_date_never_guesses() {
+        for (title, date) in [
+            ("2003-10-22: Benaroya Hall, Seattle, WA, USA", "2003-10-22"),
+            ("2003\u{2010}06\u{2010}24: Columbus, OH, USA", "2003-06-24"),
+            ("2006/06/08 Arnhem", "2006-06-08"),
+            ("2009_09_11 San Rafael, CA", "2009-09-11"),
+            ("Live on KEXP (2020-03-10)", "2020-03-10"),
+            (
+                "1994-08-25: DMB Live Trax, Volume 48: Red Rocks",
+                "1994-08-25",
+            ),
+            ("2020-02-29", "2020-02-29"),
+            ("2003-6-4 Columbus", "2003-06-04"),
+            ("2006-06-08: Arnhem (2006/06/08)", "2006-06-08"),
+            ("2006-06-08, 2nd set", "2006-06-08"),
+        ] {
+            assert_eq!(only_full_date(title).as_deref(), Some(date), "{title}");
+        }
+        for title in [
+            "Live at Benaroya Hall",
+            "Live 1995",
+            "Live 1995-1998",
+            "2003-10",
+            "2003-02-30: Seattle",
+            "2003-13-01: Seattle",
+            "0203-10-22",
+            "2003-10-22 / 2003-10-23: Seattle",
+            "2003-10-22/23: Seattle",
+            "2003-10-22 & 23: Seattle",
+            "2003-10-22 to 24: Seattle",
+            "2003-10/22",
+            "22-10-2003 Seattle",
+            "10/22/2003 Seattle",
+            "03-10-22 Seattle",
+            "2003-10-22 (22/10/2003)",
+            "12003-10-22",
+            "2003-10-221",
+        ] {
+            assert_eq!(only_full_date(title), None, "{title}");
+        }
+    }
+
+    /// A live album's original date is its concert's, only when the group
+    /// is typed Live and the title names one date; its date and title stay.
+    #[test]
+    fn a_live_album_is_dated_by_its_concert() {
+        let dates = |title: &str, types: &[&str], group: Option<&str>| {
+            let release = Release {
+                title: title.to_owned(),
+                date: Some("2004-05-11".to_owned()),
+                original_date: group.map(str::to_owned),
+                secondary_types: types.iter().map(|kind| (*kind).to_owned()).collect(),
+                ..Release::default()
+            };
+            let tags = release_tags(&release, &ReleaseTrack::default());
+            let one = |field: TagField| tags.get(field.name()).map(|values| values.join("|"));
+            assert_eq!(one(TagField::Date).as_deref(), Some("2004-05-11"));
+            assert_eq!(one(TagField::Album).as_deref(), Some(title));
+            one(TagField::OriginalDate)
+        };
+        let show = "2003-10-22: Benaroya Hall, Seattle, WA, USA";
+        let group = Some("2004-05-01");
+        assert_eq!(dates(show, &["Live"], group).as_deref(), Some("2003-10-22"));
+        assert_eq!(dates(show, &["Live"], None).as_deref(), Some("2003-10-22"));
+        assert_eq!(
+            dates(show, &["Compilation", "Live"], group).as_deref(),
+            Some("2003-10-22")
+        );
+        assert_eq!(dates(show, &[], group).as_deref(), group);
+        assert_eq!(dates(show, &["Demo"], group).as_deref(), group);
+        assert_eq!(
+            dates("Live at Benaroya", &["Live"], group).as_deref(),
+            group
+        );
+        assert_eq!(dates("2003-02-30", &["Live"], group).as_deref(), group);
     }
 
     /// Each Picard 2.13.3 naming rule on recorded MusicBrainz answers:

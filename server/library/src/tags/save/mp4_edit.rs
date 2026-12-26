@@ -215,7 +215,13 @@ pub(super) fn apply(
         .cloned()
         .map(Ilst::from)
         .unwrap_or_default();
+    let held = atoms.map(held_idents).unwrap_or_default();
     if let Some(atoms) = atoms {
+        // The generic round-trip matches names without case and writes its
+        // own spelling (`originaldate` comes back as `ORIGINALDATE`), and
+        // turns a legacy `gnre` into a `©gen`. Neither is in the file; what
+        // is goes back from byte truth below.
+        native.retain(|atom| held.contains(atom.ident()));
         repair_mp4_text(&mut native, atoms);
         keep_opaque_freeforms(&mut native, atoms);
         let genre_edited = edits
@@ -288,9 +294,7 @@ pub(super) fn apply(
             native.insert_picture(lofty_picture(spec));
         }
     }
-    if let Some(atoms) = atoms {
-        keep_mp4_order(&mut native, atoms);
-    }
+    keep_mp4_order(&mut native, &held);
     native
         .save_to_path(temp, WriteOptions::new())
         .map_err(save_failed)
@@ -425,8 +429,8 @@ fn keep_opaque_freeforms(native: &mut Ilst, atoms: &[Mp4AtomTruth]) {
 
 /// Put back the file's legacy `gnre` atom, as iTunes writes a genre,
 /// with its data type and bytes, so a save that leaves the genre alone
-/// leaves it as it was. lofty's read turns it into a `©gen`, which goes
-/// unless the file held its own, or drops it beside one.
+/// leaves it as it was. lofty's read turns it into a `©gen`, or drops it
+/// beside one.
 fn keep_legacy_genre(native: &mut Ilst, atoms: &[Mp4AtomTruth]) {
     let Some((data, data_type)) =
         atoms
@@ -445,9 +449,6 @@ fn keep_legacy_genre(native: &mut Ilst, atoms: &[Mp4AtomTruth]) {
     else {
         return;
     };
-    if !atoms.iter().any(|atom| atom.kind == *b"\xa9gen") {
-        let _ = native.remove(&AtomIdent::Fourcc(*b"\xa9gen")).count();
-    }
     native.insert(Atom::new(
         AtomIdent::Fourcc(*b"gnre"),
         AtomData::Unknown {
@@ -497,33 +498,38 @@ fn keep_dropped_atoms(native: &mut Ilst, atoms: &[Mp4AtomTruth]) {
     }
 }
 
-/// Put the `ilst` items back in the file's order: lofty's remove swaps
-/// the items left behind, and a replaced item goes to the end. Items the
-/// file did not hold follow, in the order they were added.
-fn keep_mp4_order(native: &mut Ilst, atoms: &[Mp4AtomTruth]) {
-    let mut order: Vec<AtomIdent<'static>> = Vec::new();
+/// The name of every `ilst` item the file holds, in its order.
+fn held_idents(atoms: &[Mp4AtomTruth]) -> Vec<AtomIdent<'static>> {
+    let mut held: Vec<AtomIdent<'static>> = Vec::new();
     for atom in atoms {
         if atom.kind == *b"----" {
             for item in &atom.items {
                 if let Mp4Item::Freeform { mean, name, .. } = item {
-                    order.push(AtomIdent::Freeform {
+                    held.push(AtomIdent::Freeform {
                         mean: std::borrow::Cow::Owned(mean.clone()),
                         name: std::borrow::Cow::Owned(name.clone()),
                     });
                 }
             }
         } else {
-            order.push(AtomIdent::Fourcc(atom.kind));
+            held.push(AtomIdent::Fourcc(atom.kind));
         }
     }
-    let mut held: Vec<Atom<'static>> = std::mem::take(native).into_iter().collect();
-    held.sort_by_key(|atom| {
+    held
+}
+
+/// Put the `ilst` items back in the file's order: lofty's remove swaps
+/// the items left behind, and a replaced item goes to the end. Items the
+/// file did not hold follow, in the order they were added.
+fn keep_mp4_order(native: &mut Ilst, order: &[AtomIdent<'static>]) {
+    let mut items: Vec<Atom<'static>> = std::mem::take(native).into_iter().collect();
+    items.sort_by_key(|atom| {
         order
             .iter()
             .position(|ident| ident == atom.ident())
             .unwrap_or(order.len())
     });
-    for atom in held {
+    for atom in items {
         native.insert(atom);
     }
 }

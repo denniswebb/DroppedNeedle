@@ -281,6 +281,8 @@ pub(crate) enum PreparedCover {
     Ready {
         rendered: super::enrich::RenderedCover,
         sha256: String,
+        /// [`super::enrich::Cover::stand_in`]
+        stand_in: bool,
     },
 }
 
@@ -298,7 +300,11 @@ pub(crate) fn prepare_embedded_cover_for(
     {
         Some(rendered) => {
             let sha256 = sha256_hex(&rendered.bytes);
-            PreparedCover::Ready { rendered, sha256 }
+            PreparedCover::Ready {
+                rendered,
+                sha256,
+                stand_in: cover.stand_in,
+            }
         }
         None => PreparedCover::Unreadable,
     }
@@ -1690,7 +1696,8 @@ fn left_alone_note(left_alone: &[(String, tags::save::LeftAlone)]) -> Option<Str
 /// scrub) as one list:
 /// - the front cover: with embedding on, the album's cover, unless the
 ///   file's front already holds these bytes or, under "never replace with
-///   smaller", a larger image (then the file's own front stays);
+///   smaller", a larger image (then the file's own front stays); a
+///   stand-in cover goes only into a file with no picture at all;
 /// - the other pictures: kept, or removed by a scrub that does not
 ///   preserve embedded art (which also drops the front when embedding is
 ///   off).
@@ -1729,7 +1736,11 @@ pub(crate) fn resolve_pictures<'a>(
     let current_front = existing.iter().find(|picture| picture.kind == 3);
     let mut new_cover: Option<(PictureRef, &'a super::enrich::RenderedCover)> = None;
     if art.embedded_enabled
-        && let PreparedCover::Ready { rendered, sha256 } = prepared_cover
+        && let PreparedCover::Ready {
+            rendered,
+            sha256,
+            stand_in,
+        } = prepared_cover
     {
         let holds_it = current_front.is_some_and(|front| front.sha256 == *sha256);
         let larger = art.never_replace_with_smaller
@@ -1740,7 +1751,8 @@ pub(crate) fn resolve_pictures<'a>(
                     u64::from(width) * u64::from(height)
                         > u64::from(rendered.width) * u64::from(rendered.height)
                 });
-        if !holds_it && !larger {
+        let keeps_its_own = *stand_in && !existing.is_empty();
+        if !holds_it && !larger && !keeps_its_own {
             new_cover = Some((
                 PictureRef::new(3, rendered.mime.clone(), "", sha256.clone(), None),
                 rendered,
@@ -3997,6 +4009,7 @@ fn load_local_folder_cover(
     extras.cover = Some(super::enrich::Cover {
         bytes,
         mime: mime.to_owned(),
+        stand_in: false,
     });
     extras.local_cover = true;
 }

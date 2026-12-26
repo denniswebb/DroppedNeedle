@@ -25,6 +25,7 @@ use futures_util::future::BoxFuture;
 use crate::artwork::cache::ArtworkCache;
 use crate::artwork::covers::{CoverBytes, CoverOrigin};
 use crate::artwork::local::LocalArtwork;
+use crate::artwork::stand_in::{AlbumClues, CoverClues, StandIns};
 use crate::artwork::{ArtistImageCandidates, ArtistImageSource, ArtworkService};
 use crate::concerts::sweep::ConcertsSweep;
 
@@ -135,7 +136,30 @@ pub fn artwork(platform: &Platform, providers: &Providers) -> ArtworkService {
         platform.settings.live(),
         Arc::new(providers.images.clone()),
         Arc::new(NoArtistImages),
+        no_stand_ins(providers),
     )
+}
+
+/// Stand-in cover sources that find no album.
+pub fn no_stand_ins(providers: &Providers) -> StandIns {
+    StandIns::new(
+        Arc::new(NoClues),
+        providers.previews.clone(),
+        providers.discogs.clone(),
+    )
+}
+
+struct NoClues;
+
+impl CoverClues for NoClues {
+    fn clues<'a>(
+        &'a self,
+        _entity: droppedneedle_providers::coverart::EntityKind,
+        _mbid: &'a str,
+        _priority: RequestPriority,
+    ) -> BoxFuture<'a, Result<Option<AlbumClues>, String>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 struct NoArtistImages;

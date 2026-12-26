@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import type { SettingsBlockId } from '../state/settingsPages';
 	import type { AdvancedSettings as Advanced } from './advanced-settings-types';
 
 	// The advanced record's fields this page edits; Storage edits the rest.
@@ -7,15 +8,24 @@
 		'audiodb_api_key',
 		'audiodb_name_search_fallback',
 		'direct_remote_images_enabled',
-		'prefer_local_cover_art'
+		'prefer_local_cover_art',
+		'deezer_covers_enabled',
+		'discogs_covers_enabled',
+		'discogs_token'
 	];
+	const ROWS: Partial<Record<keyof Advanced, SettingsBlockId>> = {
+		prefer_local_cover_art: 'local-covers',
+		deezer_covers_enabled: 'missing-covers',
+		discogs_covers_enabled: 'missing-covers',
+		discogs_token: 'missing-covers'
+	};
 </script>
 
 <!--
 	Settings > Metadata as folded rows with one save for the page: where music
 	facts come from (MusicBrainz, AcoustID) and where pictures and lyrics come
 	from. Two stored records reach other pages: the AcoustID keys are part of
-	the library form, and Artist images and Local covers first are part of the
+	the library form, and the three picture rows are part of the
 	advanced record, whose retention fields are on Storage. Each form here
 	saves only what changed here over the record read again.
 -->
@@ -36,6 +46,7 @@
 	import LibrarySaveConfirm from './LibrarySaveConfirm.svelte';
 	import SettingsAudioDB from './SettingsAudioDB.svelte';
 	import SettingsLibraryCard from './SettingsLibraryCard.svelte';
+	import SettingsMissingCovers from './SettingsMissingCovers.svelte';
 	import SettingsMusicBrainz from './SettingsMusicBrainz.svelte';
 	import SettingsPageBar from './SettingsPageBar.svelte';
 	import SettingsPaneHeader from './SettingsPaneHeader.svelte';
@@ -57,7 +68,7 @@
 				owns: (field) => IMAGE_FIELDS.includes(field as keyof AdvancedSettings),
 				read: () => readAgain(() => advancedQuery.refetch())
 			},
-			rowOf: (field) => (field === 'prefer_local_cover_art' ? 'local-covers' : 'artist-images')
+			rowOf: (field) => ROWS[field as keyof AdvancedSettings] ?? 'artist-images'
 		}
 	);
 
@@ -88,6 +99,12 @@
 		};
 	});
 	const advanced = $derived(advancedQuery.data);
+	const coverSources = $derived(
+		[
+			advanced?.deezer_covers_enabled && 'Deezer',
+			advanced?.discogs_covers_enabled && advanced.discogs_token && 'Discogs'
+		].filter(Boolean)
+	);
 
 	const NEEDS_YOU = { label: 'Needs you', tone: 'warning' } as const;
 	const NOT_LOADED = { label: 'Not loaded', tone: 'error' } as const;
@@ -157,6 +174,22 @@
 					label="Local covers first"
 				/>
 			{/snippet}
+		</SettingsRow>
+		<SettingsRow
+			block="missing-covers"
+			chip={!advanced && advancedQuery.isError ? NOT_LOADED : null}
+		>
+			{#snippet value()}
+				<SettingsValue
+					loading={!advanced}
+					failed={!advanced && advancedQuery.isError}
+					text={coverSources.join(', then ') || 'Off'}
+					quiet={advanced?.discogs_covers_enabled && !advanced.discogs_token
+						? 'Discogs needs an access token'
+						: undefined}
+				/>
+			{/snippet}
+			<SettingsMissingCovers section={images} />
 		</SettingsRow>
 		<SettingsRow block="online-lyrics" note="Asks LRCLIB when a track has none.">
 			{#snippet control()}

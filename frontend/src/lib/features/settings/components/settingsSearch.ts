@@ -27,6 +27,7 @@ import {
 	HeartPulse,
 	History,
 	Image,
+	ImagePlus,
 	Images,
 	Info,
 	Key,
@@ -163,6 +164,16 @@ const SEARCH: Record<SettingsBlockId, SearchBlock> = {
 		label: 'Local covers first',
 		icon: Image,
 		words: 'prefer local covers cover art artwork album art folder.jpg embedded'
+	},
+	'missing-covers': {
+		label: 'Missing covers',
+		icon: ImagePlus,
+		words: 'album covers cover art artwork fallback source',
+		settings: [
+			['Covers from Deezer', 'deezer album art'],
+			['Covers from Discogs', 'discogs album art'],
+			['Discogs access token', 'api key contributions']
+		]
 	},
 	'online-lyrics': {
 		label: 'Online lyrics',

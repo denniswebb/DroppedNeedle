@@ -20,6 +20,7 @@
 
 pub mod album;
 pub mod artist;
+pub mod cover_clues;
 pub mod discovery;
 pub mod error;
 pub mod handlers;

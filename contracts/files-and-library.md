@@ -96,6 +96,9 @@ first.
   `LINK`/chapter frames block upgrade). Unrelated tags survive every mutation
   except empty Vorbis comments (`NAME=`), which read as absent and are dropped
   on write.
+- **Stand-in covers**: a cover from Deezer or Discogs (`Cover::stand_in`,
+  matched by `catalog/src/artwork/stand_in.rs`) fills a gap only: it never goes
+  into a file, or an import, that already holds a picture.
 - **Previews & Undo**: manual Apply uses the exact sealed preview and rejects
   stale state. Sole exception (`management/fill_in.rs`): applying a person's
   cache-only preview may add the `listenbrainz`, `lrclib`, `cover` and

@@ -3283,14 +3283,12 @@ async fn library_widget_filters_genres_gap_and_stats() {
 
     let beside = AuthRig::new("reads-library-widgets-auth").await;
     let lib_deps = deps(&beside, db, None);
-    lib_deps
-        .covers
-        .cache()
-        .put_miss(
-            "caa:release-group:11111111-1111-1111-1111-111111111111:500",
-            3600,
-        )
-        .await;
+    crate::common::bundles::no_cover_anywhere(
+        lib_deps.covers.cache(),
+        "release-group",
+        "11111111-1111-1111-1111-111111111111",
+    )
+    .await;
     let router = app(lib_deps, Some(ADA));
 
     // 1. StatsView includes lossless_tracks (flac + alac + wav; excludes mp3 + lossy m4a + missing/excluded)

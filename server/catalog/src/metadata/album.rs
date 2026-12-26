@@ -720,6 +720,21 @@ impl Catalog {
             .filter(|_| selection.basis == Some("preferred")))
     }
 
+    /// The edition that stands for a release group: the one its page shows,
+    /// else MusicBrainz's best-ranked. `None` when MusicBrainz does not know
+    /// the group or lists no release in it.
+    pub(super) async fn shown_edition(
+        &self,
+        group: &str,
+        priority: RequestPriority,
+    ) -> Result<Option<String>, CatalogError> {
+        let Some(detail) = self.group_detail_at(group, priority).await? else {
+            return Ok(None);
+        };
+        let selected = self.select_edition(&detail, priority).await?.selected;
+        Ok(selected.or_else(|| detail.ranked().first().map(|release| release.id.clone())))
+    }
+
     /// The edition the saved edition preferences pick, MusicBrainz's rank
     /// breaking ties: what the page shows, and what a request fetches, for
     /// an album the library does not hold.
@@ -1205,12 +1220,12 @@ impl Catalog {
             keys.push(self.audiodb_album_key(&group.mbid));
             keys.push(self.album_bio_key(&group.mbid));
             keys.push(release_group_genres_key(&group.mbid));
-            keys.extend(
-                group
-                    .releases
-                    .iter()
-                    .map(|release| self.release_key(&release.id)),
-            );
+            keys.extend(group.releases.iter().flat_map(|release| {
+                [
+                    self.release_key(&release.id),
+                    self.cover_clues_key(&release.id),
+                ]
+            }));
             keys.extend(
                 region
                     .iter()

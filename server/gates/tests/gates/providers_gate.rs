@@ -125,6 +125,12 @@ const RATE: Rule = Rule {
             why: LOCAL,
         },
         Allow {
+            path: "catalog/src/artwork/stand_in.rs",
+            shapes: &["semaphore"],
+            why: "how many albums are looked up at once, pages apart from bulk fills; every \
+                  request in one is paced by its provider's row",
+        },
+        Allow {
             path: "catalog/src/discover/listening/mod.rs",
             shapes: &["semaphore"],
             why: LOCAL,

@@ -12347,7 +12347,7 @@ export interface components {
             /** @description One page of users. */
             users: components["schemas"]["UserResponse"][];
         };
-        /** @description Advanced tuning: AudioDB, images and retention. */
+        /** @description Advanced tuning: AudioDB, covers, images and retention. */
         AdvancedSettings: {
             /**
              * @description AudioDB key (encrypted at rest; v2 stored it plaintext). A missing
@@ -12367,10 +12367,28 @@ export interface components {
              */
             audiodb_name_search_fallback: boolean;
             /**
+             * @description Look for an album cover on Deezer when the Cover Art Archive has none.
+             * @default true
+             */
+            deezer_covers_enabled: boolean;
+            /**
              * @description Direct remote images.
              * @default true
              */
             direct_remote_images_enabled: boolean;
+            /**
+             * @description Look for an album cover on Discogs when Deezer has none. It is asked
+             *     only while `discogs_token` is set.
+             * @default true
+             */
+            discogs_covers_enabled: boolean;
+            /**
+             * @description Discogs personal access token (encrypted at rest), for covers and for
+             *     the release lookup of MusicBrainz contributions. Empty when none is
+             *     saved.
+             * @default
+             */
+            discogs_token: string;
             /**
              * Format: int64
              * @description Ignored-releases retention days.

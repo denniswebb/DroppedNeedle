@@ -60,6 +60,7 @@ const blocks = {
 	acoustid: 'metadata',
 	'artist-images': 'metadata',
 	'local-covers': 'metadata',
+	'missing-covers': 'metadata',
 	'online-lyrics': 'metadata',
 	'edition-choice': 'editions',
 	'release-types': 'editions',

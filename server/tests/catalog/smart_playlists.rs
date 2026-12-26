@@ -542,15 +542,12 @@ async fn phase_batched_track_counts_and_cover_urls(app: &TestApp) {
 
     // Mark alb-dead-rg's release-group cover as known missing so its dead URL
     // is skipped and cannot steal one of the 4 collage slots.
-    app.state()
-        .catalog
-        .artwork
-        .cache()
-        .put_miss(
-            "caa:release-group:44444444-4444-4444-4444-444444444444:500",
-            3600,
-        )
-        .await;
+    crate::common::bundles::no_cover_anywhere(
+        app.state().catalog.artwork.cache(),
+        "release-group",
+        "44444444-4444-4444-4444-444444444444",
+    )
+    .await;
 
     app.seed_with(
         "INSERT INTO catalog_user_ratings (user_id, item_kind, item_id, rating, rated_at) VALUES

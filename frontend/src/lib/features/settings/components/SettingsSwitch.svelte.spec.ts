@@ -18,7 +18,10 @@ const stored: AdvancedSettings = {
 	audiodb_api_key: SECRET_MASK,
 	audiodb_enabled: true,
 	audiodb_name_search_fallback: false,
+	deezer_covers_enabled: true,
 	direct_remote_images_enabled: true,
+	discogs_covers_enabled: true,
+	discogs_token: SECRET_MASK,
 	ignored_releases_retention_days: 365,
 	prefer_local_cover_art: true,
 	request_history_retention_days: 180,
@@ -26,7 +29,7 @@ const stored: AdvancedSettings = {
 };
 
 describe('a settings switch', () => {
-	it('saves the switch off with every other value of its record and the AudioDB key mask', async () => {
+	it('saves the switch off with every other value of its record and the key masks', async () => {
 		const api = fakeApi({ [READ]: stored, [SAVE]: ({ body }) => body as AdvancedSettings });
 		await renderWithQuery(SettingsSwitch<AdvancedSettings>, {
 			read: getAdvancedSettingsQuery,
@@ -45,5 +48,6 @@ describe('a settings switch', () => {
 		const body = api.calls(SAVE)[0].body as AdvancedSettings;
 		expect(body).toEqual({ ...stored, prefer_local_cover_art: false });
 		expect(body.audiodb_api_key).toBe(SECRET_MASK);
+		expect(body.discogs_token).toBe(SECRET_MASK);
 	});
 });

@@ -516,6 +516,22 @@ async fn closed_users() -> UsersDeps {
     setup.users
 }
 
+/// Remember that no source has the 500 px cover of the `kind` ("release" or
+/// "release-group") `mbid`: neither the archive nor Deezer, and Discogs is
+/// not asked without a token.
+pub async fn no_cover_anywhere(
+    cache: &droppedneedle_catalog::artwork::cache::ArtworkCache,
+    kind: &str,
+    mbid: &str,
+) {
+    for key in [
+        format!("caa:{kind}:{mbid}:500"),
+        format!("deezer:{kind}:{mbid}"),
+    ] {
+        cache.put_miss(&key, 3600).await;
+    }
+}
+
 /// Image warms queued on the jobs table in `db`, stamped by `clock`, where
 /// nothing runs them.
 pub fn cover_warm_at(db: &Db, clock: Arc<dyn Clock>) -> CoverWarm {

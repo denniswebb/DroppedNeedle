@@ -1,4 +1,4 @@
-//! Advanced tuning: AudioDB, images and retention.
+//! Advanced tuning: AudioDB, covers, images and retention.
 
 use super::*;
 
@@ -9,7 +9,7 @@ use super::*;
 // has them reported as dropped. The AudioDB key is encrypted at rest now
 // (v2 stored it plaintext).
 
-/// Advanced tuning: AudioDB, images and retention.
+/// Advanced tuning: AudioDB, covers, images and retention.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(default)]
 pub struct AdvancedSettings {
@@ -27,6 +27,16 @@ pub struct AdvancedSettings {
     #[serde(default)]
     #[schema(value_type = String)]
     pub audiodb_api_key: Secret,
+    /// Look for an album cover on Deezer when the Cover Art Archive has none.
+    pub deezer_covers_enabled: bool,
+    /// Look for an album cover on Discogs when Deezer has none. It is asked
+    /// only while `discogs_token` is set.
+    pub discogs_covers_enabled: bool,
+    /// Discogs personal access token (encrypted at rest), for covers and for
+    /// the release lookup of MusicBrainz contributions. Empty when none is
+    /// saved.
+    #[schema(value_type = String)]
+    pub discogs_token: Secret,
     /// Request-history retention days.
     pub request_history_retention_days: i64,
     /// Ignored-releases retention days.
@@ -43,6 +53,9 @@ impl Default for AdvancedSettings {
             direct_remote_images_enabled: true,
             prefer_local_cover_art: true,
             audiodb_api_key: Secret::default(),
+            deezer_covers_enabled: true,
+            discogs_covers_enabled: true,
+            discogs_token: Secret::default(),
             request_history_retention_days: 180,
             ignored_releases_retention_days: 365,
             store_prune_interval_hours: 6,
@@ -90,9 +103,15 @@ impl Section for AdvancedSettings {
 
 impl SecretSection for AdvancedSettings {
     fn secret_fields(&mut self) -> Vec<SecretField<'_>> {
-        vec![SecretField {
-            value: &mut self.audiodb_api_key,
-            strip: false,
-        }]
+        vec![
+            SecretField {
+                value: &mut self.audiodb_api_key,
+                strip: false,
+            },
+            SecretField {
+                value: &mut self.discogs_token,
+                strip: true,
+            },
+        ]
     }
 }

@@ -187,6 +187,7 @@ async fn home_and_genre_pages_build_from_library_and_listening() {
                 sound: SoundSearch::new(db.clone(), settings.live()),
             }),
             forgets: Default::default(),
+            cover_settings: settings.live(),
             personalization: settings.live(),
         })
     };
@@ -331,6 +332,7 @@ async fn home_shows_weekly(date: &str) -> bool {
             sound: SoundSearch::new(db.clone(), settings.live()),
         }),
         forgets: Default::default(),
+        cover_settings: settings.live(),
         personalization: settings.live(),
     });
     home.page("user-1").await;
@@ -441,6 +443,7 @@ async fn top_albums_after_plays(albums: usize) -> ((String, Vec<String>), usize)
             sound: SoundSearch::new(db.clone(), settings.live()),
         }),
         forgets: Default::default(),
+        cover_settings: settings.live(),
         personalization: settings.live(),
     });
     home.page("user-1").await;
@@ -579,6 +582,7 @@ async fn home_teaser_is_the_next_pick_and_anniversaries_are_home() {
             sound: SoundSearch::new(db.clone(), settings.live()),
         }),
         forgets: Default::default(),
+        cover_settings: settings.live(),
         personalization: settings.live(),
     });
 
@@ -810,6 +814,7 @@ async fn home_latest_releases_orders_by_original_date_and_respects_toggle() {
             sound: SoundSearch::new(db.clone(), settings.live()),
         }),
         forgets: Default::default(),
+        cover_settings: settings.live(),
         personalization: settings.live(),
     });
 
@@ -1100,12 +1105,12 @@ async fn home_layout_skipping_zero_lb_calls_local_covers_and_24_row_cap() {
     let clock = Arc::new(ManualClock::at(now));
     let warm = crate::common::bundles::cover_warm_at(&db, clock.clone());
     let covers = test_covers(&dir, clock.clone());
-    covers
-        .put_miss(
-            "caa:release-group:55555555-5555-5555-5555-555555555555:500",
-            3600,
-        )
-        .await;
+    crate::common::bundles::no_cover_anywhere(
+        &covers,
+        "release-group",
+        "55555555-5555-5555-5555-555555555555",
+    )
+    .await;
     let home = LiveHome::new(HomeInputs {
         listening: listening.clone(),
         db: db.clone(),
@@ -1127,6 +1132,7 @@ async fn home_layout_skipping_zero_lb_calls_local_covers_and_24_row_cap() {
             sound: SoundSearch::new(db.clone(), settings.live()),
         }),
         forgets: Default::default(),
+        cover_settings: settings.live(),
         personalization: settings.live(),
     });
 

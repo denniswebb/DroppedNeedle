@@ -789,6 +789,71 @@ async fn brief_stale_marks_on_read_and_rebuilds_fresh() {
 // Discogs source briefs
 // ---------------------------------------------------------------------------
 
+/// The live Discogs reads carry the token saved in Settings. With none
+/// saved nothing is sent, and a refused one is said to be refused, not that
+/// Discogs is down.
+#[tokio::test]
+async fn discogs_reads_need_the_saved_token() {
+    use droppedneedle_kernel::runtime_config::Secret;
+    use droppedneedle_kernel::runtime_config::secret_sections::AdvancedSettings;
+    use droppedneedle_providers::test_support::ScriptedWire;
+    use droppedneedle_providers::{ProviderEndpoints, Providers};
+
+    let scratch = ScratchDir::new("contrib-discogs-token");
+    let config = crate::common::config_store(&scratch.join("settings"));
+    let wire = Arc::new(ScriptedWire::new());
+    let url = "http://fake/discogs/releases/249504";
+    wire.answer(url, 401, &[], r#"{"message": "You must authenticate."}"#);
+    wire.answer(
+        url,
+        200,
+        &[],
+        include_str!("../fixtures/discogs/release_249504.json"),
+    );
+    let providers = Providers::unpaced_at(
+        wire.clone(),
+        ProviderEndpoints {
+            discogs: "http://fake/discogs".to_owned(),
+            ..ProviderEndpoints::closed()
+        },
+    );
+    let port = contrib::live::LiveDiscogsContrib::new(
+        providers.discogs.clone(),
+        config.live(),
+        Arc::new(ManualClock::at(millis(NOW))),
+    );
+    let read = || port.get_release("249504", RequestPriority::UserInitiated);
+
+    assert!(matches!(
+        read().await,
+        Err(ContribError::DiscogsTokenMissing)
+    ));
+    assert!(matches!(
+        port.search_releases("Nevermind", 5, RequestPriority::UserInitiated)
+            .await,
+        Err(ContribError::DiscogsTokenMissing)
+    ));
+    assert!(wire.sent().is_empty());
+
+    config
+        .save_secret_blocking(AdvancedSettings {
+            discogs_token: Secret::new("saved"),
+            ..AdvancedSettings::default()
+        })
+        .unwrap();
+    assert!(matches!(
+        read().await,
+        Err(ContribError::DiscogsTokenRefused)
+    ));
+    assert_eq!(read().await.unwrap().unwrap().release_id, "249504");
+    for sent in wire.sent() {
+        assert!(
+            sent.headers
+                .contains(&("authorization".to_owned(), "Discogs token=saved".to_owned()))
+        );
+    }
+}
+
 #[tokio::test]
 async fn brief_select_aligns_and_expiry_redacts() {
     let rig = Rig::new();

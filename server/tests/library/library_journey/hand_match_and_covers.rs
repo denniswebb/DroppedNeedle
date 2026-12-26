@@ -3285,6 +3285,7 @@ fn edition_sources(
     let cover = |bytes: Vec<u8>| Cover {
         bytes,
         mime: "image/png".to_owned(),
+        stand_in: false,
     };
     Arc::new(ScriptedEnrichment {
         cover: Some(cover(cover_png([20, 200, 20]))),
@@ -3479,6 +3480,7 @@ async fn the_edition_cover_replaces_nothing_it_may_not() {
     *sources.edition.lock().unwrap() = Some(Ok(Some(Cover {
         bytes: archive,
         mime: "image/png".to_owned(),
+        stand_in: false,
     })));
     let track = managed.path(&late_tracks[0]);
     let before = file_sha256(&track);
@@ -3983,6 +3985,7 @@ impl DynamicCoverEnrichment {
         let cover = initial.map(|bytes| droppedneedle_library::management::enrich::Cover {
             bytes,
             mime: "image/png".to_owned(),
+            stand_in: false,
         });
         Arc::new(Self {
             cover: std::sync::Mutex::new(cover),
@@ -3997,6 +4000,7 @@ impl DynamicCoverEnrichment {
             bytes.map(|bytes| droppedneedle_library::management::enrich::Cover {
                 bytes,
                 mime: "image/png".to_owned(),
+                stand_in: false,
             });
     }
 
@@ -4308,6 +4312,7 @@ async fn external_cover_write_records_blob_sha256_and_avoids_post_apply_self_inv
         cover: Some(Cover {
             bytes: archive.clone(),
             mime: "image/png".to_owned(),
+            stand_in: false,
         }),
         ..Default::default()
     });
@@ -4471,6 +4476,7 @@ async fn wide_preview_advances_folder_artwork_hash_without_looping_under_deferre
     dynamic.set_cached_cover(Some(CachePeek::Hit(Some(Cover {
         bytes: small.clone(),
         mime: "image/png".to_owned(),
+        stand_in: false,
     }))));
 
     let wide_local_cache_preview = |key: &str| {
@@ -4580,6 +4586,7 @@ async fn wide_preview_advances_folder_artwork_hash_without_looping_under_deferre
     dynamic.set_cached_cover(Some(CachePeek::Hit(Some(Cover {
         bytes: smaller_2.clone(),
         mime: "image/png".to_owned(),
+        stand_in: false,
     }))));
 
     let (_, warn_items) = wide_local_cache_preview("wide-warn-1").await;
@@ -4773,6 +4780,7 @@ async fn wide_preview_with_non_embedding_profile_does_not_advance_other_profiles
             droppedneedle_library::management::enrich::Cover {
                 bytes: smaller_v2.clone(),
                 mime: "image/png".to_owned(),
+                stand_in: false,
             },
         )),
     ));

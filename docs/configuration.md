@@ -115,6 +115,7 @@ Settings holds what applies to everyone on the server and is for admins. What ap
 | AcoustID application and user keys | Settings > Metadata > AcoustID |
 | AudioDB artist images: on or off, key, name search fallback, direct remote images | Settings > Metadata > Artist images |
 | Local covers first (your own cover art before online covers), online lyrics (LRCLIB) | Settings > Metadata > Local covers first, Online lyrics |
+| Covers from Deezer and Discogs for albums no other source has one for, Discogs access token | Settings > Metadata > Missing covers |
 | Edition preferences, release types | Settings > Editions and types |
 | The source order, download clients (slskd, SABnzbd, NZBGet), Deemix ([below](#deemix)) | Settings > Sources |
 | Newznab indexers or Prowlarr | Settings > Sources > Usenet search |

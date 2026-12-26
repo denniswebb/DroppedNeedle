@@ -58,6 +58,7 @@ use crate::local::store::LocalCatalog;
 use droppedneedle_kernel::clock::Clock;
 use droppedneedle_kernel::db::Db;
 use droppedneedle_kernel::runtime_config::Live;
+use droppedneedle_kernel::runtime_config::secret_sections::AdvancedSettings;
 use droppedneedle_kernel::runtime_config::sections::Personalization;
 use library::{HomeLibrary, Play, PlayedAlbum};
 
@@ -247,6 +248,7 @@ struct Inner {
     integrations: IntegrationSettings,
     warm: CoverWarm,
     covers: ArtworkCache,
+    cover_settings: Live<AdvancedSettings>,
     cache: UserPageCache<ProviderShelves>,
     discover: DiscoverPages,
     personalization: Live<Personalization>,
@@ -276,6 +278,8 @@ pub struct HomeInputs {
     pub warm: CoverWarm,
     /// The cover cache, for skipping known-missing release-group fallback URLs.
     pub covers: ArtworkCache,
+    /// Which cover sources are on.
+    pub cover_settings: Live<AdvancedSettings>,
     /// The discover pages, for the teaser.
     pub discover: DiscoverPages,
     /// Each person's forget count, shared with every page cache and the
@@ -316,6 +320,7 @@ impl LiveHome {
                 integrations: inputs.integrations,
                 warm: inputs.warm,
                 covers: inputs.covers,
+                cover_settings: inputs.cover_settings,
                 discover: inputs.discover,
                 personalization: inputs.personalization,
             }),
@@ -610,7 +615,7 @@ impl LiveHome {
     /// Lowercased release-group MBIDs among `plays` (for plays without local
     /// album artwork) whose cover route is known to answer 404.
     async fn missing_play_covers(&self, plays: &[Play]) -> HashSet<String> {
-        let known = KnownMissing::from_cache(&self.inner.covers);
+        let known = KnownMissing::from_cache(&self.inner.covers, &self.inner.cover_settings);
         let mut asking: Vec<String> = plays
             .iter()
             .take(shelves::HOME_SHELF_SIZE)
@@ -832,6 +837,8 @@ pub struct HomeWiring {
     pub warm: CoverWarm,
     /// The disk cover cache, for checking known-missing release-group covers.
     pub covers: ArtworkCache,
+    /// Which cover sources are on.
+    pub cover_settings: Live<AdvancedSettings>,
     /// The charts genre pages are added to.
     pub charts: super::charts::LiveCharts,
     /// Each person's forget count, shared with every page cache and the
@@ -855,6 +862,7 @@ pub fn wire(wiring: HomeWiring) -> (LiveHome, Arc<GenreArt>, genre::WithGenrePag
         art: art.clone(),
         warm: wiring.warm.clone(),
         covers: wiring.covers,
+        cover_settings: wiring.cover_settings,
         discover: wiring.discover,
         forgets: wiring.forgets,
         personalization: wiring.personalization,

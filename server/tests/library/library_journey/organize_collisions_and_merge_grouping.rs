@@ -32,6 +32,7 @@ fn cover_enrichment(colour: [u8; 3]) -> Arc<ScriptedEnrichment> {
         cover: Some(Cover {
             bytes: solid_png(colour),
             mime: "image/png".to_owned(),
+            stand_in: false,
         }),
         ..Default::default()
     })

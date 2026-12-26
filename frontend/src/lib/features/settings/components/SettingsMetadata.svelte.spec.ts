@@ -14,7 +14,10 @@ const ADVANCED: Advanced = {
 	audiodb_api_key: SECRET_MASK,
 	audiodb_enabled: true,
 	audiodb_name_search_fallback: false,
+	deezer_covers_enabled: true,
 	direct_remote_images_enabled: true,
+	discogs_covers_enabled: true,
+	discogs_token: '',
 	ignored_releases_retention_days: 365,
 	prefer_local_cover_art: true,
 	request_history_retention_days: 180,
@@ -64,5 +67,35 @@ describe('Settings > Metadata', () => {
 			audiodb_name_search_fallback: true,
 			prefer_local_cover_art: false
 		});
+	});
+
+	it('turns a stand-in cover source off and saves a new Discogs token', async () => {
+		const api = fakeApi({
+			'GET /api/v3/settings/advanced': ADVANCED,
+			'PUT /api/v3/settings/advanced': ({ body }) => ({
+				...(body as Advanced),
+				discogs_token: SECRET_MASK
+			}),
+			'GET /api/v3/settings/library': LOADING,
+			'GET /api/v3/settings/musicbrainz': LOADING,
+			'GET /api/v3/settings/lyrics': { enabled: true }
+		});
+		await renderWithQuery(SettingsMetadata, {});
+
+		await page.getByRole('button', { name: 'Missing covers', exact: true }).click();
+		await page.getByRole('checkbox', { name: 'Covers from Deezer' }).click();
+		await page.getByRole('textbox', { name: 'Discogs access token' }).fill('fresh');
+		await expect.element(page.getByText('Unsaved: Missing covers')).toBeVisible();
+		await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+		await expect.poll(() => api.calls('PUT /api/v3/settings/advanced').length).toBe(1);
+		expect(api.calls('PUT /api/v3/settings/advanced')[0].body).toEqual({
+			...ADVANCED,
+			deezer_covers_enabled: false,
+			discogs_token: 'fresh'
+		});
+		await expect
+			.element(page.getByText('A value is saved. Leave this as it is to keep it.').last())
+			.toBeVisible();
 	});
 });

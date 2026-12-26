@@ -127,7 +127,7 @@ impl Ask {
         match self {
             Ask::DiscogsRelease => providers
                 .discogs
-                .get_release("1", 1.0, PRIORITY)
+                .get_release("1", 1.0, "token", PRIORITY)
                 .await
                 .map(|found| found.is_some()),
             Ask::ItunesAlbum => providers
@@ -182,7 +182,7 @@ async fn recorded_catalog_answers_read_as_answered() {
     let wire = scripted(&release_url("249504"), &[(200, &[], DISCOGS_RELEASE)]);
     let release = catalog_providers(&wire)
         .discogs
-        .get_release("249504", 1.0, PRIORITY)
+        .get_release("249504", 1.0, "token", PRIORITY)
         .await
         .unwrap()
         .unwrap();
@@ -214,7 +214,7 @@ async fn recorded_catalog_answers_read_as_answered() {
     );
     let candidates = catalog_providers(&wire)
         .discogs
-        .search_releases("Nirvana Nevermind", 5, 1.0, PRIORITY)
+        .search_releases("Nirvana Nevermind", 5, 1.0, "token", PRIORITY)
         .await
         .unwrap();
     assert_eq!(candidates.len(), 5, "discogs search");
@@ -247,7 +247,7 @@ async fn recorded_catalog_answers_read_as_answered() {
     );
     let candidates = catalog_providers(&wire)
         .discogs
-        .search_releases("zxqvjkwpq", 5, 1.0, PRIORITY)
+        .search_releases("zxqvjkwpq", 5, 1.0, "token", PRIORITY)
         .await
         .unwrap();
     assert!(candidates.is_empty(), "discogs search with no results");

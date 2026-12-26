@@ -18,6 +18,8 @@ use super::seams::{
     ContributionCatalog, DiscogsContrib, DuplicateSearchFacts, MusicBrainzContrib, ProviderFailure,
     UrlRelation,
 };
+use droppedneedle_kernel::runtime_config::secret_sections::AdvancedSettings;
+use droppedneedle_kernel::runtime_config::{Live, Secret};
 use droppedneedle_providers::ProviderError;
 use droppedneedle_providers::RequestPriority;
 use droppedneedle_providers::discogs;
@@ -491,23 +493,41 @@ const DISCOGS_CACHE: Duration = Duration::from_secs(6 * 60 * 60);
 /// contribution page.
 pub struct LiveDiscogsContrib {
     client: discogs::DiscogsClient,
+    settings: Live<AdvancedSettings>,
     clock: Arc<dyn droppedneedle_kernel::clock::Clock>,
     releases: TtlCache<Option<DiscogsRelease>>,
     searches: TtlCache<Vec<DiscogsReleaseCandidate>>,
 }
 
 impl LiveDiscogsContrib {
-    /// Read Discogs through `client`, dating its answers by `clock`.
+    /// Read Discogs through `client` with the access token in `settings`,
+    /// dating its answers by `clock`.
     pub fn new(
         client: discogs::DiscogsClient,
+        settings: Live<AdvancedSettings>,
         clock: Arc<dyn droppedneedle_kernel::clock::Clock>,
     ) -> Self {
         Self {
             client,
+            settings,
             clock,
             releases: TtlCache::new(DISCOGS_CACHE),
             searches: TtlCache::new(DISCOGS_CACHE),
         }
+    }
+
+    /// The saved access token. Discogs answers nothing without one, so
+    /// nothing is sent while there is none.
+    fn token(&self) -> Result<Secret, ContribError> {
+        let settings = self
+            .settings
+            .get()
+            .map_err(|error| ContribError::Data(error.to_string()))?;
+        let token = settings.discogs_token.clone();
+        if token.expose().trim().is_empty() {
+            return Err(ContribError::DiscogsTokenMissing);
+        }
+        Ok(token)
     }
 
     /// The priority to send at, or "unavailable" when a display read would
@@ -531,12 +551,16 @@ impl LiveDiscogsContrib {
 }
 
 /// What a failed Discogs call means for a contribution: an outage or a
-/// rate limit is "unavailable", anything else an answer that cannot be
-/// used. A 404 never reaches here: the client reads it as absence.
+/// rate limit is "unavailable", a 401 a refused token, anything else an
+/// answer that cannot be used. A 404 never reaches here: the client reads it
+/// as absence.
 fn discogs_error(error: ProviderError) -> ContribError {
     if error.is_retriable() {
         tracing::warn!(%error, "Discogs unavailable");
         ContribError::DiscogsUnavailable(error)
+    } else if matches!(error, ProviderError::Unauthorized { .. }) {
+        tracing::warn!("Discogs refused the saved access token");
+        ContribError::DiscogsTokenRefused
     } else {
         tracing::warn!(%error, "Discogs answered with data it could not use");
         ContribError::DiscogsUnusable
@@ -630,9 +654,16 @@ impl DiscogsContrib for LiveDiscogsContrib {
             if let Some(hit) = self.searches.get(&key) {
                 return Ok(hit);
             }
+            let token = self.token()?;
             let candidates = self
                 .client
-                .search_releases(query, bounded, self.clock.now_secs(), self.turn(priority)?)
+                .search_releases(
+                    query,
+                    bounded,
+                    self.clock.now_secs(),
+                    token.expose().trim(),
+                    self.turn(priority)?,
+                )
                 .await
                 .map_err(discogs_error)?;
             let candidates: Vec<DiscogsReleaseCandidate> = candidates
@@ -666,9 +697,15 @@ impl DiscogsContrib for LiveDiscogsContrib {
             if let Some(hit) = self.releases.get(release_id) {
                 return Ok(hit);
             }
+            let token = self.token()?;
             let release = self
                 .client
-                .get_release(release_id, self.clock.now_secs(), self.turn(priority)?)
+                .get_release(
+                    release_id,
+                    self.clock.now_secs(),
+                    token.expose().trim(),
+                    self.turn(priority)?,
+                )
                 .await
                 .map_err(discogs_error)?
                 .map(contrib_release);

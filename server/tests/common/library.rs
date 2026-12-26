@@ -373,7 +373,12 @@ pub fn library_with(
         platform.db.clone(),
         Arc::new(droppedneedle_kernel::clock::SystemClock),
     );
-    let endpoints = outbound.library(&providers, mb_source.clone(), platform.clock.clone());
+    let endpoints = outbound.library(
+        &providers,
+        mb_source.clone(),
+        platform.settings.live(),
+        platform.clock.clone(),
+    );
     LibrarySetup::build(
         platform,
         providers,

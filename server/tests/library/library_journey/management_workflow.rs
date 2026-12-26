@@ -2211,6 +2211,7 @@ async fn deferred_fingerprint_apply_safety_and_undo() {
             cover: Some(Cover {
                 bytes: cover,
                 mime: "image/png".to_owned(),
+                stand_in: false,
             }),
             ..Default::default()
         }),
@@ -2532,6 +2533,7 @@ async fn applying_a_cache_only_preview_fills_in_only_what_it_waited_for() {
         cover: Some(Cover {
             bytes: cover,
             mime: "image/png".to_owned(),
+            stand_in: false,
         }),
         ..Default::default()
     });

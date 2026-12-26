@@ -155,7 +155,7 @@ pub struct ProviderEndpoints {
     /// A playlist cover origin allowed beside Spotify's CDN: the tests'
     /// mock CDN. `None` in production.
     pub spotify_cover_cdn: Option<String>,
-    /// The origin Deezer serves artist pictures from.
+    /// The origin Deezer serves artist pictures and album covers from.
     pub deezer_images: String,
     /// plex.tv account API root.
     pub plex_tv: String,
@@ -189,14 +189,14 @@ pub struct Providers {
     /// AcoustID lookups for identification, imports and Library
     /// Management, on one bucket.
     pub acoustid: acoustid::AcoustIdClient,
-    /// Artist images, TheAudioDB thumbnails and Spotify playlist covers by
+    /// Artist images, album covers and Spotify playlist covers by
     /// URL.
     pub images: images::ImageClient,
-    /// Discogs releases for contributions.
+    /// Discogs releases for contributions and cover art.
     pub discogs: discogs::DiscogsClient,
     /// iTunes purchase links; the preview leg shares its bucket.
     pub itunes: itunes::ITunesClient,
-    /// 30-second previews: Deezer, then iTunes.
+    /// 30-second previews: Deezer, then iTunes. Deezer's album covers too.
     pub previews: preview::PreviewClient,
     /// LRCLIB lyrics.
     pub lrclib: lrclib::LrclibClient,
@@ -305,6 +305,7 @@ impl Providers {
                 audiodb: executor(&images::AUDIODB_SPEC, images::AUDIODB_MEDIA),
                 wikimedia: executor(&images::WIKIMEDIA_SPEC, images::WIKIMEDIA_MEDIA),
                 deezer: executor(&images::DEEZER_SPEC, preview::DEEZER),
+                discogs: executor(&images::DISCOGS_SPEC, discogs::SOURCE),
                 spotify: executor(&images::SPOTIFY_SPEC, spotify::SOURCE),
             },
             images::ImageHosts::new(

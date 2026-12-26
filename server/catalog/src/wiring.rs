@@ -110,7 +110,12 @@ pub fn artwork(
         Arc::new(inputs.providers.coverart.clone()),
         platform.settings.live(),
         Arc::new(inputs.providers.images.clone()),
-        Arc::new(metadata::precache::CatalogArtistImages(artists)),
+        Arc::new(metadata::precache::CatalogArtistImages(artists.clone())),
+        art::stand_in::StandIns::new(
+            Arc::new(metadata::cover_clues::CatalogCoverClues(artists)),
+            inputs.providers.previews.clone(),
+            inputs.providers.discogs.clone(),
+        ),
     )
 }
 

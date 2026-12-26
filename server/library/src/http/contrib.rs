@@ -140,6 +140,8 @@ impl From<ContribError> for ApiError {
             | ContribError::ProviderExpired(_)
             | ContribError::DuplicateCheckRequired(_)
             | ContribError::ExactDuplicate(_)
+            | ContribError::DiscogsTokenMissing
+            | ContribError::DiscogsTokenRefused
             | ContribError::ResultMismatch(_) => StatusCode::CONFLICT,
             ContribError::ProviderUnavailable(_)
             | ContribError::DiscogsUnavailable(_)

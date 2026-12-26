@@ -2721,7 +2721,10 @@ async fn a_discogs_display_read_is_sent_once() {
                 ..ProviderEndpoints::closed()
             },
         );
-        let read = providers.discogs.get_release("1", 0.0, priority).await;
+        let read = providers
+            .discogs
+            .get_release("1", 0.0, "token", priority)
+            .await;
         assert!(
             matches!(read, Err(ProviderError::Server { status: 500, .. })),
             "{priority:?}: {read:?}"

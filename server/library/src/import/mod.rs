@@ -583,6 +583,7 @@ impl Imports {
             && (import_embed_artwork || import_external_cover)
         {
             self.fetch_import_cover(release)
+                .filter(|cover| !cover.stand_in || !holds_a_picture(&placements, open_source))
         } else {
             None
         };
@@ -1886,7 +1887,7 @@ impl Imports {
         };
         let scripts = CompiledScripts::new(&pinned);
         let mut effective_release = release.clone();
-        let extras = gather(
+        let mut extras = gather(
             &*self.enrichment,
             &self.identify_store,
             &pinned,
@@ -1896,6 +1897,11 @@ impl Imports {
             LiveSources::ALL,
             true,
         );
+        if extras.cover.as_ref().is_some_and(|cover| cover.stand_in)
+            && holds_a_picture(placements, open_source)
+        {
+            extras.cover = None;
+        }
         let has_acoustid_key = self
             .settings
             .library
@@ -2070,7 +2076,8 @@ impl Imports {
         if release.release_group_id.is_empty() && release.id.is_empty() {
             return None;
         }
-        super::management::enrich::wait(self.enrichment.front_cover(release, true)).flatten()
+        super::management::enrich::wait_for_cover(self.enrichment.front_cover(release, true))
+            .flatten()
     }
 
     /// Plan an external `cover.<ext>` output beside the imported album's
@@ -2391,6 +2398,21 @@ impl Imports {
             );
         }
     }
+}
+
+/// Whether any of the files already holds a picture, or cannot be read to
+/// tell. A stand-in cover is then left out for the whole album.
+fn holds_a_picture(
+    placements: &[Placement],
+    open_source: &dyn Fn(&Path) -> std::io::Result<std::fs::File>,
+) -> bool {
+    placements.iter().any(|placement| {
+        open_source(&placement.source)
+            .ok()
+            .and_then(|file| super::tags::save::inspect_opened(&placement.source, file, false).ok())
+            .and_then(|inspected| inspected.field_document().ok())
+            .is_none_or(|fields| !fields.pictures.is_empty())
+    })
 }
 
 /// Apply `import_embed_artwork` to standard (non-auto-managed) placements

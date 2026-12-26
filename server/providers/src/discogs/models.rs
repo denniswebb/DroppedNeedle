@@ -99,6 +99,17 @@ pub struct WireTrack {
     pub sub_tracks: Vec<WireTrack>,
 }
 
+/// One picture on the wire.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireImage {
+    /// "primary" for the release's main picture, "secondary" for the rest.
+    #[serde(default)]
+    pub r#type: String,
+    /// The picture's address on i.discogs.com, at most 600 px a side.
+    #[serde(default)]
+    pub uri: String,
+}
+
 /// One release on the wire.
 ///
 /// Verified against api.discogs.com/releases/{id} on 2026-10-21: tests/fixtures/discogs/release_249504.json.
@@ -142,6 +153,9 @@ pub struct WireRelease {
     /// Raw tracklist rows.
     #[serde(default)]
     pub tracklist: Vec<WireTrack>,
+    /// Pictures of the release.
+    #[serde(default)]
+    pub images: Vec<WireImage>,
 }
 
 /// One search-result format row on the wire.

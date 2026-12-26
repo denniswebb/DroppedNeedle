@@ -826,13 +826,12 @@ async fn phase_listens_count_only_when_asked(app: &TestApp) {
 
     // Once the cover cache records a 404 for the imported release, the review
     // reports art_missing so the web UI draws the placeholder without refetching.
-    let miss_key = format!("caa:release:{IMPORTED_RELEASE}:500");
-    app.state()
-        .catalog
-        .artwork
-        .cache()
-        .put_miss(&miss_key, 600)
-        .await;
+    crate::common::bundles::no_cover_anywhere(
+        app.state().catalog.artwork.cache(),
+        "release",
+        IMPORTED_RELEASE,
+    )
+    .await;
     let after_miss = review(
         app,
         &ada.authorization,
@@ -847,7 +846,7 @@ async fn phase_listens_count_only_when_asked(app: &TestApp) {
         .catalog
         .artwork
         .cache()
-        .forget_keys(&[miss_key])
+        .forget_keys(&[format!("caa:release:{IMPORTED_RELEASE}:500")])
         .await;
 }
 

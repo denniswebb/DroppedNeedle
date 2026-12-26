@@ -176,6 +176,7 @@ impl Rig {
             config.live(),
             Arc::new(self.archive.providers.images.clone()),
             Arc::new(NoArtistImages),
+            droppedneedle_catalog::test_support::no_stand_ins(&self.archive.providers),
         );
         Arc::new(service)
     }
@@ -473,7 +474,7 @@ const YELLOW: [u8; 3] = [230, 220, 20];
 const MAGENTA: [u8; 3] = [210, 20, 210];
 
 /// A solid square PNG of `side` pixels.
-fn solid_png(colour: [u8; 3], side: u32) -> Vec<u8> {
+pub(crate) fn solid_png(colour: [u8; 3], side: u32) -> Vec<u8> {
     solid_png_sized(colour, side, side)
 }
 
@@ -1596,7 +1597,7 @@ async fn a_too_large_original_without_a_1200_is_not_a_missing_cover() {
 
 /// An artist image source that names no picture: these tests read album
 /// covers only.
-struct NoArtistImages;
+pub(crate) struct NoArtistImages;
 
 impl droppedneedle_catalog::artwork::ArtistImageSource for NoArtistImages {
     fn candidates<'a>(
@@ -1667,6 +1668,7 @@ async fn fill_artist_image_populates_source_and_skips_portrait_resolve_when_blob
             fill_calls: Arc::clone(&fill_calls),
             candidate_calls: Arc::clone(&candidate_calls),
         }),
+        droppedneedle_catalog::test_support::no_stand_ins(&rig.archive.providers),
     );
 
     service.fill_artist_image(mbid).await;
@@ -1857,13 +1859,7 @@ async fn refresh_album_cover_clears_miss_fetches_warms_rg500_and_handles_outcome
         .cache()
         .put_miss(&format!("caa:release:{REL}:miss"), MISS_TTL_SECS)
         .await;
-    service
-        .cache()
-        .put_miss(
-            &format!("caa:release-group:{RG_REFRESH}:500"),
-            MISS_TTL_SECS,
-        )
-        .await;
+    crate::common::bundles::no_cover_anywhere(service.cache(), "release-group", RG_REFRESH).await;
     service
         .cache()
         .put_miss(
@@ -2085,6 +2081,7 @@ async fn stale_inflight_page_fetch_cannot_overwrite_refresh_album_cover() {
             config.live(),
             Arc::new(rig.archive.providers.images.clone()),
             Arc::new(NoArtistImages),
+            droppedneedle_catalog::test_support::no_stand_ins(&rig.archive.providers),
         ));
 
         let busy: Vec<_> = BUSY

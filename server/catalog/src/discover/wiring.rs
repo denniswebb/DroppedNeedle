@@ -189,6 +189,7 @@ fn deps_with(
         discover: pages.clone(),
         warm: inputs.warm.clone(),
         covers: inputs.covers.clone(),
+        cover_settings: config.live(),
         charts,
         forgets: forgets.clone(),
         personalization: config.live(),

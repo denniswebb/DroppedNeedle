@@ -529,10 +529,13 @@ pub type IdentifyFactory =
 impl Endpoints {
     /// The live clients: MusicBrainz on the source the settings name, read
     /// per request, kept in the one provider cache, AcoustID and Discogs
-    /// through their shared clients.
+    /// through their shared clients, Discogs with the token in `advanced`.
     pub fn live(
         providers: &droppedneedle_providers::Providers,
         mb_source: droppedneedle_providers::musicbrainz::LiveSource,
+        advanced: droppedneedle_kernel::runtime_config::Live<
+            droppedneedle_kernel::runtime_config::secret_sections::AdvancedSettings,
+        >,
         clock: Arc<dyn droppedneedle_kernel::clock::Clock>,
     ) -> Self {
         use droppedneedle_providers::RequestPriority;
@@ -558,6 +561,7 @@ impl Endpoints {
         let contributions = ContribProviders {
             discogs: Arc::new(super::contrib::live::LiveDiscogsContrib::new(
                 providers.discogs.clone(),
+                advanced,
                 clock,
             )),
             musicbrainz: Arc::new(super::contrib::live::LiveMusicBrainzContrib::new(

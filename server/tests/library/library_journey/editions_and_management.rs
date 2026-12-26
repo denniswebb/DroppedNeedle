@@ -3756,6 +3756,7 @@ async fn library_management_tools_journey() {
             cover: Some(Cover {
                 bytes: cover.clone(),
                 mime: "image/png".to_owned(),
+                stand_in: false,
             }),
             ..Default::default()
         })),
@@ -4811,6 +4812,7 @@ async fn library_management_artwork_journey() {
             cover: Some(Cover {
                 bytes: cover,
                 mime: "image/png".to_owned(),
+                stand_in: false,
             }),
             ..Default::default()
         })),
@@ -5790,6 +5792,7 @@ async fn lyrics_required_blocks_even_when_external_cover_is_planned() {
         cover: Some(droppedneedle_library::management::enrich::Cover {
             bytes: png,
             mime: "image/png".to_owned(),
+            stand_in: false,
         }),
         ..Default::default()
     });

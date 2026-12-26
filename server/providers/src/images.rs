@@ -1,12 +1,13 @@
-//! Artist images, TheAudioDB thumbnails and Spotify playlist covers,
+//! Artist images, album covers and Spotify playlist covers,
 //! fetched by the URL a provider's own data names.
 //!
 //! The URLs come from upstream answers, so only https addresses on the
-//! hosts TheAudioDB, Wikimedia and Deezer serve images from are fetched
+//! hosts TheAudioDB, Wikimedia, Deezer and Discogs serve images from are fetched
 //! ([`check_image_url`]), and every redirect hop is checked the same way.
 //! TheAudioDB's image host paces at the `audiodb-media` row, the Wikimedia
 //! hosts at the `wikimedia-media` row, with its documented concurrency, and
-//! Deezer's image host at the `deezer` row its API shares. Spotify playlist
+//! Deezer's and Discogs' image hosts at the `deezer` and `discogs` rows
+//! their APIs share. Spotify playlist
 //! covers come only from Spotify's CDN ([`check_spotify_cover_url`]), with
 //! no redirect followed, at the `spotify` row its API shares.
 
@@ -23,10 +24,14 @@ use crate::executor::{
 pub const AUDIODB_MEDIA: &str = "audiodb-media";
 /// The rate row and provider name of the Wikimedia image hosts.
 pub const WIKIMEDIA_MEDIA: &str = "wikimedia-media";
-/// The origin Deezer serves artist pictures from. Checked 2026-10-20: every
+/// The origin Deezer serves artist pictures and album covers from. Checked 2026-10-20: every
 /// picture URL of `api.deezer.com/artist/415` was on this host, and the
 /// 1000 px one answered 200 image/jpeg with no redirect. Exact origin only.
 pub const DEEZER_CDN: &str = "https://cdn-images.dzcdn.net";
+/// The host Discogs serves release pictures from. Every picture address in
+/// tests/fixtures/discogs/release_249504.json (2026-10-21) is on it. Exact
+/// host only.
+const DISCOGS_IMAGES: &str = "i.discogs.com";
 /// The domain Spotify serves playlist covers from: any host under it, over
 /// https.
 const SPOTIFY_CDN_SUFFIX: &str = ".scdn.co";
@@ -41,6 +46,8 @@ pub static AUDIODB_SPEC: Spec = spec(AUDIODB_MEDIA);
 pub static WIKIMEDIA_SPEC: Spec = spec(WIKIMEDIA_MEDIA);
 /// Deezer's image host on the wire, paced at the `deezer` row.
 pub static DEEZER_SPEC: Spec = spec(crate::preview::DEEZER);
+/// Discogs' image host on the wire, paced at the `discogs` row.
+pub static DISCOGS_SPEC: Spec = spec(crate::discogs::SOURCE);
 /// Spotify's CDN on the wire, paced at the `spotify` row.
 pub static SPOTIFY_SPEC: Spec = spec(crate::spotify::SOURCE);
 
@@ -56,7 +63,7 @@ const fn spec(source: &'static str) -> Spec {
     }
 }
 
-/// A redirect is followed only to a TheAudioDB or Wikimedia address
+/// A redirect is followed only to a TheAudioDB, Wikimedia or Discogs address
 /// [`check_image_url`] allows. Deezer's pictures answer directly, so no hop
 /// goes to its origin.
 static HOPS: RedirectRule = RedirectRule {
@@ -66,8 +73,8 @@ static HOPS: RedirectRule = RedirectRule {
 };
 
 /// Validate a third-party image URL: no credentials, and either an https
-/// address on the default port on a host TheAudioDB or Wikimedia serves
-/// images from, or one on the `deezer` origin. The URLs come from upstream
+/// address on the default port on a host TheAudioDB, Wikimedia or Discogs
+/// serves images from, or one on the `deezer` origin. The URLs come from upstream
 /// data, so this keeps the server from being pointed anywhere else.
 #[must_use]
 pub fn check_image_url(raw: &str, deezer: Option<&Url>) -> Option<Url> {
@@ -103,7 +110,8 @@ pub fn check_image_url(raw: &str, deezer: Option<&Url>) -> Option<Url> {
         // Scaled Commons portraits come from this host. Checked 2026-10-19:
         // the 1280 px thumburl of File:RadioheadO2211125 composite.jpg
         // answered 200 image/jpeg with no redirect. Exact host only.
-        || host == "thumb.wikimedia.org";
+        || host == "thumb.wikimedia.org"
+        || host == DISCOGS_IMAGES;
     allowed.then_some(url)
 }
 
@@ -160,6 +168,8 @@ pub struct ImageExecutors {
     pub wikimedia: Executor,
     /// Deezer's image host.
     pub deezer: Executor,
+    /// Discogs' image host.
+    pub discogs: Executor,
     /// Spotify's CDN.
     pub spotify: Executor,
 }
@@ -206,6 +216,8 @@ impl ImageClient {
             .is_some_and(|host| is_audiodb(&host.to_ascii_lowercase()))
         {
             &self.executors.audiodb
+        } else if url.domain() == Some(DISCOGS_IMAGES) {
+            &self.executors.discogs
         } else {
             &self.executors.wikimedia
         };
@@ -350,6 +362,14 @@ mod tests {
                 "http://cdn-images.dzcdn.net/images/artist/x/1000x1000-000000-80-0-0.jpg",
                 false,
             ),
+            ("https://i.discogs.com/x/rs:fit/h:600/w:600/y.jpeg", true),
+            ("http://i.discogs.com/x/rs:fit/h:600/w:600/y.jpeg", false),
+            ("https://user@i.discogs.com/x/y.jpeg", false),
+            ("https://i.discogs.com:8443/x/y.jpeg", false),
+            ("https://i.discogs.com.example.com/x/y.jpeg", false),
+            ("https://evil-i.discogs.com/x/y.jpeg", false),
+            ("https://api.discogs.com/releases/249504", false),
+            ("https://www.discogs.com/release/249504", false),
         ];
         let deezer = Url::parse(DEEZER_CDN).unwrap();
         for (raw, allowed) in cases {

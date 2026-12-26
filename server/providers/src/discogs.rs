@@ -1,11 +1,16 @@
-//! Discogs contribution metadata: release lookup and release search.
+//! Discogs releases: the lookup and search behind contributions, and the
+//! picture and tracklist cover art compares.
 //!
-//! Only contribution metadata crosses the boundary: image, community, and
-//! marketplace-adjacent fields decode and are dropped. Each quirk below says
-//! what it was seen against.
+//! Community and marketplace-adjacent fields decode and are dropped. Each
+//! quirk below says what it was seen against.
+//!
+//! Every call carries the admin's personal access token: on 2026-12-26 the
+//! release lookup and the search both answered 401 without one ("You must
+//! authenticate to access this resource."), where they had answered in
+//! 2026-10.
 //!
 //! Requests go through the executor at the `discogs` row: 25 requests a
-//! minute unauthenticated, spaced 2.4 seconds with no burst. Response
+//! minute, spaced 2.4 seconds with no burst. Response
 //! caching (6h) and dedup stay with wiring. `Ok(None)` and `Ok(vec![])`
 //! are absence; every failure is a typed [`ProviderError`].
 
@@ -21,7 +26,7 @@ use crate::limiter::RateLimiter;
 
 mod models;
 
-use models::{WireArtist, WireRelease, WireSearchResponse, WireSearchResult, WireTrack};
+use models::{WireArtist, WireImage, WireRelease, WireSearchResponse, WireSearchResult, WireTrack};
 
 /// Live API origin, seen on 2026-07-21.
 pub const API_BASE: &str = "https://api.discogs.com";
@@ -163,6 +168,15 @@ pub struct Release {
     pub media: Vec<Medium>,
     /// Unix time the source payload was fetched.
     pub source_fetched_at: f64,
+}
+
+/// What cover art reads from one release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseCover {
+    /// The release's main picture, when it has one.
+    pub picture: Option<String>,
+    /// Titles of its tracks, headings left out.
+    pub track_titles: Vec<String>,
 }
 
 /// One normalized search candidate.
@@ -468,6 +482,19 @@ pub fn normalize_query(query: &str) -> String {
     collapsed.chars().take(200).collect()
 }
 
+/// The picture that stands for a release: the one marked primary, or its
+/// only one. Several with none marked say nothing about which is the front.
+fn main_picture(images: &[WireImage]) -> Option<String> {
+    let primary = images
+        .iter()
+        .find(|image| image.r#type.eq_ignore_ascii_case("primary"));
+    let image = match (primary, images) {
+        (Some(image), _) | (None, [image]) => image,
+        _ => return None,
+    };
+    (!image.uri.is_empty()).then(|| image.uri.clone())
+}
+
 /// Normalize one search hit. A zero id or an empty title skips the hit.
 /// The display title splits on the first " - " into
 /// artist and title; without a separator the whole string is the title and
@@ -549,7 +576,9 @@ impl DiscogsClient {
         self.executor.limiter()
     }
 
-    /// One GET of `segments` under the origin, or `None` on a 404. A read
+    /// One GET of `segments` under the origin with the admin's `token`, or
+    /// `None` on a 404. A token Discogs refuses is
+    /// [`ProviderError::Unauthorized`]. A read
     /// for a page on show (`PrefetchVisible`) goes out at user priority and
     /// is sent once: a retry waits out the 2.4 second spacing, which would
     /// hold the page.
@@ -557,6 +586,7 @@ impl DiscogsClient {
         &self,
         segments: &[&str],
         query: &[(&str, &str)],
+        token: &str,
         priority: RequestPriority,
     ) -> Result<Option<Reply>, ProviderError> {
         let base = self.base.as_ref().ok_or_else(|| unusable_base(SOURCE))?;
@@ -566,6 +596,7 @@ impl DiscogsClient {
         };
         let request = Request::get(base, segments, query)
             .map_err(|_| unusable_base(SOURCE))?
+            .header("authorization", format!("Discogs token={token}"))
             .idempotent(retry);
         match self.executor.send(request, priority).await {
             Ok(reply) => Ok(Some(reply)),
@@ -584,9 +615,13 @@ impl DiscogsClient {
         &self,
         release_id: &str,
         fetched_at: f64,
+        token: &str,
         priority: RequestPriority,
     ) -> Result<Option<Release>, ProviderError> {
-        let Some(reply) = self.get(&["releases", release_id], &[], priority).await? else {
+        let Some(reply) = self
+            .get(&["releases", release_id], &[], token, priority)
+            .await?
+        else {
             return Ok(None);
         };
         let wire: WireRelease = decode(&reply)?;
@@ -601,6 +636,35 @@ impl DiscogsClient {
             })
     }
 
+    /// The main picture and track titles of release `release_id`, `None`
+    /// when Discogs does not hold it.
+    ///
+    /// # Errors
+    ///
+    /// The typed failure of the call or of its answer.
+    pub async fn release_cover(
+        &self,
+        release_id: &str,
+        token: &str,
+        priority: RequestPriority,
+    ) -> Result<Option<ReleaseCover>, ProviderError> {
+        let Some(reply) = self
+            .get(&["releases", release_id], &[], token, priority)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let wire: WireRelease = decode(&reply)?;
+        Ok(Some(ReleaseCover {
+            picture: main_picture(&wire.images),
+            track_titles: flatten_tracks(&wire.tracklist)
+                .into_iter()
+                .filter(|row| !is_heading(&row.type_) && !row.title.is_empty())
+                .map(|row| row.title.clone())
+                .collect(),
+        }))
+    }
+
     /// Search releases. The limit clamps to 1..=10 and 404 is an empty page.
     ///
     /// # Errors
@@ -611,6 +675,7 @@ impl DiscogsClient {
         query: &str,
         limit: u32,
         fetched_at: f64,
+        token: &str,
         priority: RequestPriority,
     ) -> Result<Vec<ReleaseCandidate>, ProviderError> {
         let bounded = limit.clamp(1, 10);
@@ -624,6 +689,7 @@ impl DiscogsClient {
                     ("q", normalized.as_str()),
                     ("per_page", per_page.as_str()),
                 ],
+                token,
                 priority,
             )
             .await?

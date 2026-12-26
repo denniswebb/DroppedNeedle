@@ -43082,7 +43082,7 @@
       },
       "AdvancedSettings": {
         "type": "object",
-        "description": "Advanced tuning: AudioDB, images and retention.",
+        "description": "Advanced tuning: AudioDB, covers, images and retention.",
         "properties": {
           "audiodb_api_key": {
             "type": "string",
@@ -43099,10 +43099,25 @@
             "description": "AudioDB name-search fallback.",
             "default": false
           },
+          "deezer_covers_enabled": {
+            "type": "boolean",
+            "description": "Look for an album cover on Deezer when the Cover Art Archive has none.",
+            "default": true
+          },
           "direct_remote_images_enabled": {
             "type": "boolean",
             "description": "Direct remote images.",
             "default": true
+          },
+          "discogs_covers_enabled": {
+            "type": "boolean",
+            "description": "Look for an album cover on Discogs when Deezer has none. It is asked\nonly while `discogs_token` is set.",
+            "default": true
+          },
+          "discogs_token": {
+            "type": "string",
+            "description": "Discogs personal access token (encrypted at rest), for covers and for\nthe release lookup of MusicBrainz contributions. Empty when none is\nsaved.",
+            "default": ""
           },
           "ignored_releases_retention_days": {
             "type": "integer",

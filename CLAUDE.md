@@ -517,6 +517,12 @@ Run from the repo root. `make help` lists every target.
   neighbour's listener count to `FAME_EXPONENT`. No list is ordered or cut by listen counts
   alone. A failed labs read rests labs in the ListenBrainz client, so a pass
   stops at its first failure.
+- An album cover no other source has comes from Deezer, then Discogs
+  (`catalog/src/artwork/stand_in.rs`): the page its MusicBrainz release
+  links to, else a search hit whose artist and title both match and which
+  shares a track title. Nothing that matches is no cover, never a guess, and
+  such a cover never replaces a picture a file holds. A quota answer, an
+  outage or a refused Discogs token is never kept as "no cover".
 - The User-Agent is `DroppedNeedleApp/v<version> (<contact>; <site>)`, the form
   MetaBrainz's gateway matches. Never change it, or send another name to get
   past a refusal, without asking the provider first.

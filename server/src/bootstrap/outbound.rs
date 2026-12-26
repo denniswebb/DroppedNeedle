@@ -220,15 +220,19 @@ impl Outbound {
     }
 
     /// The provider ports the library uses: the live clients over
-    /// `providers` and `mb_source`, or the ports given here.
+    /// `providers` and `mb_source`, Discogs' token read from `advanced`, or
+    /// the ports given here.
     pub fn library(
         &self,
         providers: &droppedneedle_providers::Providers,
         mb_source: droppedneedle_providers::musicbrainz::LiveSource,
+        advanced: droppedneedle_kernel::runtime_config::Live<
+            droppedneedle_kernel::runtime_config::secret_sections::AdvancedSettings,
+        >,
         clock: Arc<dyn droppedneedle_kernel::clock::Clock>,
     ) -> droppedneedle_library::wiring::Endpoints {
         use droppedneedle_library::wiring::Endpoints;
-        let live = Endpoints::live(providers, mb_source, clock);
+        let live = Endpoints::live(providers, mb_source, advanced, clock);
         Endpoints {
             identify: match self.identify_providers.get() {
                 Some(given) => Endpoints::identify_through(given),

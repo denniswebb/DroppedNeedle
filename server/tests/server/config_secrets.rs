@@ -126,6 +126,7 @@ fn every_secret_section_masks_and_keeps() {
         false,
         SECRET_MASK
     );
+    check!(AdvancedSettings, discogs_token, SECRET_MASK, true, "");
 
     // A saved empty value clears the stored secret. AdvancedSettings has a
     // non-empty default key, so this case is not in the macro.
@@ -227,6 +228,7 @@ fn secrets_rest_encrypted_and_never_plaintext_in_the_database() {
     store.save_secret_blocking(slskd).unwrap();
     let mut advanced = AdvancedSettings::default();
     *advanced.audiodb_api_key.expose_mut() = "audiodb-live-plaintext".to_owned();
+    *advanced.discogs_token.expose_mut() = "discogs-live-plaintext".to_owned();
     store.save_secret_blocking(advanced).unwrap();
     let secrets: HashSet<String> = HashSet::from(["token".to_owned()]);
     let mut settings = std::collections::HashMap::new();
@@ -252,6 +254,7 @@ fn secrets_rest_encrypted_and_never_plaintext_in_the_database() {
     let body = stored_bytes(&dir);
     assert!(!body.contains("slskd-live-plaintext"));
     assert!(!body.contains("audiodb-live-plaintext"));
+    assert!(!body.contains("discogs-live-plaintext"));
     assert!(!body.contains("plugin-live-plaintext"));
     assert!(!body.contains("indexer-live-plaintext"));
     assert!(body.contains("v3:"));
@@ -353,6 +356,7 @@ fn secrets_never_appear_in_debug_output() {
     assert_redacted(library, "redact-me");
     let mut advanced = AdvancedSettings::default();
     *advanced.audiodb_api_key.expose_mut() = "redact-me".to_owned();
+    *advanced.discogs_token.expose_mut() = "redact-me".to_owned();
     assert_redacted(advanced, "redact-me");
     let mut prowlarr = ProwlarrConnection::default();
     *prowlarr.api_key.expose_mut() = "redact-me".to_owned();

@@ -3286,6 +3286,7 @@ fn edition_sources(
     let cover = |bytes: Vec<u8>| Cover {
         bytes,
         mime: "image/png".to_owned(),
+        stand_in: false,
     };
     Arc::new(ScriptedEnrichment {
         cover: Some(cover(cover_png([20, 200, 20]))),
@@ -3480,6 +3481,7 @@ async fn the_edition_cover_replaces_nothing_it_may_not() {
     *sources.edition.lock().unwrap() = Some(Ok(Some(Cover {
         bytes: archive,
         mime: "image/png".to_owned(),
+        stand_in: false,
     })));
     let track = managed.path(&late_tracks[0]);
     let before = file_sha256(&track);

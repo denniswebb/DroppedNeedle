@@ -31,6 +31,7 @@ mod playlist_files;
 mod reads_artwork;
 mod reads_catalog;
 mod reads_collections;
+mod reads_cover_stand_ins;
 mod reads_discover;
 mod reads_enrichment;
 mod reads_library;

@@ -1726,7 +1726,9 @@ fn plan_pictures(
                             u64::from(width) * u64::from(height)
                                 > u64::from(rendered.width) * u64::from(rendered.height)
                         });
-                if !holds_it && !larger {
+                let keeps_its_own = !existing.is_empty()
+                    && extras.cover.as_ref().is_some_and(|cover| cover.stand_in);
+                if !holds_it && !larger && !keeps_its_own {
                     new_cover = Some((
                         PictureRef::new(3, rendered.mime.clone(), "", sha256.clone(), None),
                         rendered,

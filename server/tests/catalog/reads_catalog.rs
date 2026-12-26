@@ -330,8 +330,8 @@ fn routes() -> Vec<Route> {
 
 /// Live settings for the tests: MusicBrainz as a mirror at `mb_url`,
 /// ListenBrainz on, everything else at its defaults.
-struct TestSettings {
-    mb_url: String,
+pub(crate) struct TestSettings {
+    pub(crate) mb_url: String,
 }
 
 impl CatalogSettings for TestSettings {
@@ -366,7 +366,7 @@ impl CatalogSettings for TestSettings {
 /// The catalog over `upstream` and the migrated database in `dir`, with no
 /// follow store and no plugins, its image warms queued on that database's
 /// jobs table.
-fn catalog_on(upstream: Upstream, dir: &crate::common::ScratchDir) -> Catalog {
+pub(crate) fn catalog_on(upstream: Upstream, dir: &crate::common::ScratchDir) -> Catalog {
     let db =
         droppedneedle_kernel::db::Db::open_for_tests(&dir.join("app.db")).expect("database opens");
     let sources = crate::common::bundles::quiet_page_sources(
@@ -1457,6 +1457,7 @@ async fn a_failed_portrait_lookup_keeps_the_short_outage_marker() {
         config.live(),
         Arc::new(providers.images.clone()),
         Arc::new(CatalogArtistImages(catalog)),
+        droppedneedle_catalog::test_support::no_stand_ins(&providers),
     );
 
     let before = unix_now();
@@ -1662,6 +1663,7 @@ async fn a_commons_portrait_answers_its_credit_as_plain_text() {
         config.live(),
         Arc::new(providers.images.clone()),
         Arc::new(CatalogArtistImages(catalog)),
+        droppedneedle_catalog::test_support::no_stand_ins(&providers),
     );
     let app = with_test_principal(
         covers::routes()

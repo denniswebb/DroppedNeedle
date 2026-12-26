@@ -25,6 +25,8 @@ pub struct ScriptedEnrichment {
     pub edition: std::sync::Mutex<Option<Result<Option<Cover>, String>>>,
     /// The releases whose own cover was asked for.
     pub edition_asks: std::sync::Mutex<Vec<String>>,
+    /// The release and release group each front cover was asked for.
+    pub front_asks: std::sync::Mutex<Vec<(String, String)>>,
     /// The credits MusicBrainz answers with; `None` while it is down.
     pub relations: std::sync::Mutex<Option<crate::matching::model::ReleaseRelations>>,
     /// The artist names MusicBrainz answers with; `None` while it is down.
@@ -100,12 +102,15 @@ impl EnrichmentPort for ScriptedEnrichment {
 
     fn front_cover<'a>(
         &'a self,
-        _release_mbid: &'a str,
-        _release_group_mbid: &'a str,
+        release_mbid: &'a str,
+        release_group_mbid: &'a str,
         _background: bool,
     ) -> BoxFuture<'a, Result<Option<Cover>, String>> {
         if let Ok(mut calls) = self.live_calls.lock() {
             calls.push("front_cover".to_owned());
+        }
+        if let Ok(mut asked) = self.front_asks.lock() {
+            asked.push((release_mbid.to_owned(), release_group_mbid.to_owned()));
         }
         let answer = Ok(self.cover.clone());
         Box::pin(async move { answer })

@@ -926,6 +926,7 @@ const SPAWN_SITES: &[(&str, usize, &str)] = &[
     ("catalog/src/artwork/local.rs", 2, IMAGE_WORK),
     ("catalog/src/artwork/mod.rs", 2, COVER_FLIGHT),
     ("catalog/src/artwork/mod.rs", 2, IMAGE_WORK),
+    ("catalog/src/artwork/stand_in.rs", 1, COVER_FLIGHT),
     ("catalog/src/artwork/warm.rs", 1, WARM_ENQUEUE),
     ("compat/src/library.rs", 1, REQUEST),
     ("compat/src/subsonic/store.rs", 1, REQUEST),

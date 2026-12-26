@@ -4,6 +4,8 @@
 //! import writes. The same release and script give the same path here and
 //! in a management preview with default path settings.
 
+use std::collections::BTreeMap;
+
 use droppedneedle_kernel::runtime_config::sections::{ExtensionCase, PathCompatibilitySettings};
 use droppedneedle_kernel::runtime_config::settings_error::SettingsError;
 use serde::{Deserialize, Serialize};
@@ -40,6 +42,18 @@ pub fn variables_with_extension_case(
     extension_case: ExtensionCase,
 ) -> Variables {
     let fields = release_tags(release, track);
+    variables_of(&fields, release, track, format, header, extension_case)
+}
+
+/// [`variables_with_extension_case`] over tags already worked out.
+pub fn variables_of(
+    fields: &BTreeMap<String, Vec<String>>,
+    release: &Release,
+    track: &ReleaseTrack,
+    format: &str,
+    header: &HeaderInfo,
+    extension_case: ExtensionCase,
+) -> Variables {
     let medium = release
         .media
         .iter()
@@ -66,7 +80,7 @@ pub fn variables_with_extension_case(
         release_types: release_types(release),
         is_multi_disc: is_multi_disc(release),
     };
-    naming_variables(&fields, &facts)
+    naming_variables(fields, &facts)
 }
 
 /// The relative path `script` gives a file under the root at `root`,

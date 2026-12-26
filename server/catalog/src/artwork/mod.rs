@@ -555,42 +555,44 @@ impl ArtworkService {
         self.peek_remote_cover(EntityKind::Release, &mbid).await
     }
 
-    /// Cache-only check for one archive cover (original size only, zero disk
-    /// writes): `Some(Some(cover))` on hit, `Some(None)` on unexpired miss,
-    /// `None` when uncached or unreachable.
+    /// Cache-only check for one archive cover at full size, read as
+    /// [`Self::remote_cover`] asks it (zero disk writes): `Some(Some(cover))`
+    /// on hit, `Some(None)` on unexpired miss, `None` when uncached or
+    /// unreachable.
     async fn peek_remote_cover(
         &self,
         entity: EntityKind,
         mbid: &str,
     ) -> Option<Option<CoverBytes>> {
-        let (file, _) = archive_source(None);
-        let key = format!("caa:{}:{mbid}:{}", entity.path(), file.label());
-        let shared_miss = caa_miss_key(entity, mbid);
-        match self.cache.key(&key).await {
-            Some(KeyEntry::Hit { hash, content_type }) => {
-                if let Some(bytes) = self.cache.blob(&hash).await {
-                    return Some(Some(CoverBytes {
-                        bytes,
-                        content_type,
-                        source: CAA_SOURCE.to_owned(),
-                        origin: CoverOrigin::Remote,
-                        hash,
-                        version: None,
-                    }));
+        let now = self.cache.unix_now();
+        for file in [DownloadSize::Full, DownloadSize::Size1200] {
+            match self.cache.key(&caa_key(entity, mbid, file)).await {
+                Some(KeyEntry::Hit { hash, content_type }) => {
+                    if let Some(bytes) = self.cache.blob(&hash).await {
+                        return Some(Some(CoverBytes {
+                            bytes,
+                            content_type,
+                            source: CAA_SOURCE.to_owned(),
+                            origin: CoverOrigin::Remote,
+                            hash,
+                            version: None,
+                        }));
+                    }
                 }
+                // The original could not be used: its 1200 rendition stands in.
+                Some(KeyEntry::Miss { until }) if until > now && file == DownloadSize::Full => {
+                    continue;
+                }
+                Some(KeyEntry::Miss { until }) if until > now => return Some(None),
+                _ => {}
             }
-            Some(KeyEntry::Miss { until }) if until > self.cache.unix_now() => {
-                return Some(None);
-            }
-            _ => {}
+            break;
         }
-        if matches!(
-            self.cache.key(&shared_miss).await,
-            Some(KeyEntry::Miss { until }) if until > self.cache.unix_now()
-        ) {
-            return Some(None);
-        }
-        None
+        matches!(
+            self.cache.key(&caa_miss_key(entity, mbid)).await,
+            Some(KeyEntry::Miss { until }) if until > now
+        )
+        .then_some(None)
     }
 
     /// Whether TheAudioDB's thumbnail for a release group is settled.
@@ -994,7 +996,10 @@ impl ArtworkService {
 
     /// Archive cover through the cache, waiting up to `wait`. A 250 or 375
     /// is made from the 500 file, so the three sizes share one fetch and one
-    /// "no art" answer.
+    /// "no art" answer. An original the archive sent but that cannot be
+    /// used (too large, say) gives way to its 1200 rendition; a release
+    /// with no front is already known for every size, so it costs no
+    /// second call.
     async fn remote_cover(
         &self,
         entity: EntityKind,
@@ -1004,7 +1009,13 @@ impl ArtworkService {
         priority: RequestPriority,
     ) -> CoverLookup {
         let (file, scaled) = archive_source(size);
-        match self.archive_file(entity, mbid, file, wait, priority).await {
+        let mut found = self.archive_file(entity, mbid, file, wait, priority).await;
+        if file == DownloadSize::Full && matches!(found, CoverLookup::Missing) {
+            found = self
+                .archive_file(entity, mbid, DownloadSize::Size1200, wait, priority)
+                .await;
+        }
+        match found {
             CoverLookup::Found(cover) if scaled => {
                 CoverLookup::Found(self.sized(cover, size).await)
             }
@@ -1025,7 +1036,7 @@ impl ArtworkService {
         priority: RequestPriority,
     ) -> CoverLookup {
         let remote = self.remote.clone();
-        let key = format!("caa:{}:{mbid}:{}", entity.path(), size.label());
+        let key = caa_key(entity, mbid, size);
         let shared_miss = caa_miss_key(entity, mbid);
         match self.cache.key(&key).await {
             Some(KeyEntry::Hit { hash, content_type }) => {
@@ -1267,6 +1278,15 @@ async fn fetch_and_store(
                 version: None,
             })
         }
+        // The original is there but could not be used, so a 1200 rendition
+        // the archive never made says nothing about the other sizes.
+        Ok(None)
+            if size == DownloadSize::Size1200
+                && cache.knows_missing(&caa_key(entity, mbid, DownloadSize::Full)) =>
+        {
+            cache.put_miss(key, UNUSABLE_TTL_SECS).await;
+            Fetched::Missing
+        }
         Ok(None) => {
             cache.put_miss(key, MISS_TTL_SECS).await;
             cache
@@ -1462,6 +1482,11 @@ async fn resolve_artist(
         cache.put_miss(key, MISS_TTL_SECS).await;
         Fetched::Missing
     }
+}
+
+/// Cache key for one Cover Art Archive file.
+fn caa_key(entity: EntityKind, mbid: &str, size: DownloadSize) -> String {
+    format!("caa:{}:{mbid}:{}", entity.path(), size.label())
 }
 
 /// Shared size-independent Cover Art Archive miss key: a 404 means the entity

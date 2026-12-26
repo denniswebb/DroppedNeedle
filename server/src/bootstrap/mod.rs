@@ -487,7 +487,12 @@ pub(crate) async fn build_on(
         providers.clone(),
         mb_source.clone(),
         queues.queue().clone(),
-        outbound.library(&providers, mb_source.clone(), p.clock.clone()),
+        outbound.library(
+            &providers,
+            mb_source.clone(),
+            p.settings.live(),
+            p.clock.clone(),
+        ),
         library_ports(
             p,
             &providers,

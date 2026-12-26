@@ -3,7 +3,9 @@
 Recorded answers from `https://api.discogs.com`, fetched on 2026-10-21 with the
 app's default User-Agent (`DroppedNeedle/3.0.0 ( contact@droppedneedle.com ; +https://github.com/DroppedNeedle/DroppedNeedle )`)
 and `accept: application/json`. No key or token was sent. The release lookup
-and the search answer without one.
+and the search answered without one that day. On 2026-12-26 both answered 401
+("You must authenticate to access this resource.") to a request without one, so
+the client now sends the token saved in Settings.
 
 Five GETs went to the API, one at a time, each at least three seconds after the
 one before it. The Discogs row in `server/providers/src/rates.rs` allows one

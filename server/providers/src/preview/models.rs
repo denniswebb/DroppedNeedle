@@ -116,6 +116,8 @@ pub struct Artist {
 /// The album search, `GET /search/album`.
 ///
 /// Verified against api.deezer.com/search/album on 2026-10-20: tests/fixtures/deezer/search_album.json.
+/// The cover search's plain query answers the same shape, checked on
+/// 2026-12-26: tests/fixtures/deezer/search_album_editions.json.
 #[derive(Debug, Deserialize)]
 pub struct AlbumSearch {
     /// The hits, best first.
@@ -128,9 +130,18 @@ pub struct AlbumSearch {
 pub struct Album {
     /// Deezer album id.
     pub id: i64,
+    /// Album title.
+    #[serde(default)]
+    pub title: String,
     /// The album's artist.
     #[serde(default)]
     pub artist: Option<Artist>,
+    /// Tracks on the album.
+    #[serde(default)]
+    pub nb_tracks: Option<u32>,
+    /// The 1000 by 1000 cover URL.
+    #[serde(default)]
+    pub cover_xl: Option<String>,
 }
 
 /// One album's track list, `GET /album/{id}/tracks`.

@@ -18,6 +18,9 @@ use droppedneedle_kernel::runtime_config::sections::RelationshipType;
 
 /// Longest one outside call may take while planning.
 const CALL_LIMIT: Duration = Duration::from_secs(20);
+/// [`CALL_LIMIT`] for a front cover, which may ask several services in turn,
+/// some of them seconds apart.
+const COVER_LIMIT: Duration = Duration::from_secs(45);
 
 /// What LRCLIB is asked for one track.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +44,9 @@ pub struct LyricsFound {
 pub struct Cover {
     pub bytes: Vec<u8>,
     pub mime: String,
+    /// From a source asked only when nothing else has a cover (Deezer or
+    /// Discogs): it fills a gap and never replaces a picture a file holds.
+    pub stand_in: bool,
 }
 
 /// Whether planning may call outside providers and decode audio, or must stay
@@ -489,11 +495,20 @@ pub fn ensure_release_extras(
 /// Drive one call to completion from the blocking planning thread. `None`
 /// when there is no runtime, the call fails, or it runs out of time.
 pub fn wait<T>(call: BoxFuture<'_, Result<T, String>>) -> Option<T> {
+    wait_up_to(CALL_LIMIT, call)
+}
+
+/// [`wait`] for a front cover.
+pub fn wait_for_cover(call: BoxFuture<'_, Result<Option<Cover>, String>>) -> Option<Option<Cover>> {
+    wait_up_to(COVER_LIMIT, call)
+}
+
+fn wait_up_to<T>(limit: Duration, call: BoxFuture<'_, Result<T, String>>) -> Option<T> {
     let handle = tokio::runtime::Handle::try_current().ok()?;
     // Planning runs on a blocking thread, outside any async context.
     let outcome =
         match droppedneedle_kernel::db::block_on(&handle, "management_enrichment", async {
-            tokio::time::timeout(CALL_LIMIT, call).await
+            tokio::time::timeout(limit, call).await
         }) {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -640,7 +655,7 @@ pub fn gather(
                     }
                     // Not asked, or the archive has none: the cover the pages show.
                     Some(None) => {
-                        match wait(port.front_cover(
+                        match wait_for_cover(port.front_cover(
                             release_id,
                             &release.release_group_id,
                             automatic,

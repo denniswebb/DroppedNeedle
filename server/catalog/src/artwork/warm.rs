@@ -177,9 +177,9 @@ impl JobHandler for CoverWarmJobs {
             // One at a time: a fetch a page started for the same image
             // has usually landed by the time the next check runs.
             for mbid in &targets.covers {
-                if !artwork.release_group_cover_cached(mbid).await {
+                if !artwork.archive_cover_cached(mbid).await {
                     artwork
-                        .warm_release_group_cover(mbid, RequestPriority::BackgroundSync)
+                        .warm_archive_cover(mbid, RequestPriority::BackgroundSync)
                         .await;
                     fetched += 1;
                 }

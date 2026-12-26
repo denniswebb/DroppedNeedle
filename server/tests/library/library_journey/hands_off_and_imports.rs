@@ -1938,6 +1938,7 @@ async fn a_scrub_preview_names_the_tags_it_keeps() {
             cover: Some(Cover {
                 bytes: cover,
                 mime: "image/png".to_owned(),
+                stand_in: false,
             }),
             ..Default::default()
         }),
@@ -2035,6 +2036,7 @@ async fn an_artwork_embed_is_refused_only_when_it_would_lose_a_picture() {
             cover: Some(Cover {
                 bytes: cover,
                 mime: "image/png".to_owned(),
+                stand_in: false,
             }),
             ..Default::default()
         }),
@@ -2343,6 +2345,7 @@ async fn a_hand_edit_of_a_managed_field_takes_the_album_over() {
                 cover: Some(Cover {
                     bytes: png([30, 30, 200]),
                     mime: "image/png".to_owned(),
+                    stand_in: false,
                 }),
                 ..Default::default()
             }),
@@ -4944,6 +4947,7 @@ async fn import_write_tags_false_keeps_original_tags_while_recording_musicbrainz
         cover: Some(Cover {
             bytes: png_bytes,
             mime: "image/png".to_owned(),
+            stand_in: false,
         }),
         ..ScriptedEnrichment::default()
     });
@@ -5080,6 +5084,155 @@ async fn import_write_tags_false_keeps_original_tags_while_recording_musicbrainz
         )
         .expect("album identity recorded");
     assert_eq!(mbid, "rel-granular-1");
+}
+
+/// A cover from Deezer or Discogs fills a gap and replaces nothing: an
+/// album whose file holds a picture is imported and organized with that
+/// picture alone, and one without gets the cover. An import asks for the
+/// cover by release and then release group.
+#[tokio::test]
+async fn a_stand_in_cover_never_replaces_a_picture() {
+    use droppedneedle_library::import::{DownloadImport, ImportOrigin, ImportSource};
+    use droppedneedle_library::management::enrich::Cover;
+    use droppedneedle_library::management::models::SelectionKind;
+    use droppedneedle_library::matching::{CreditedArtist, Release, ReleaseTrack};
+    use droppedneedle_library::tags::save::{PictureSpec, read_document, save_tags_with_pictures};
+    use droppedneedle_library::test_support::ScriptedEnrichment;
+
+    let png = |colour: [u8; 3]| {
+        let mut bytes = Vec::new();
+        image::RgbImage::from_pixel(8, 8, image::Rgb(colour))
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .expect("png");
+        bytes
+    };
+    let (own, found) = (png([200, 30, 30]), png([30, 30, 200]));
+    let hold = |file: &Path, pictures: &[&Vec<u8>]| {
+        let pictures: Vec<PictureSpec> = pictures
+            .iter()
+            .map(|data| PictureSpec {
+                kind: 3,
+                mime: "image/png".to_owned(),
+                description: String::new(),
+                data: (*data).clone(),
+                info: None,
+            })
+            .collect();
+        save_tags_with_pictures(file, &[], Some(&pictures)).expect("pictures set");
+    };
+    let held = |file: &Path| -> Vec<Vec<u8>> {
+        read_document(track_file(file))
+            .expect("read")
+            .pictures
+            .into_iter()
+            .map(|picture| picture.data)
+            .collect()
+    };
+
+    let sources = Arc::new(ScriptedEnrichment {
+        cover: Some(Cover {
+            bytes: found.clone(),
+            mime: "image/png".to_owned(),
+            stand_in: true,
+        }),
+        ..ScriptedEnrichment::default()
+    });
+    let managed = ManagedLibrary::scripted(
+        "lib-stand-in-cover",
+        |profile| profile.artwork.embedded_enabled = true,
+        sources.clone(),
+    )
+    .await;
+
+    // Library Management, one album of each kind.
+    let (full, full_tracks) = managed.add_album("full", 1).await;
+    let (bare, bare_tracks) = managed.add_album("bare", 1).await;
+    hold(&managed.path(&full_tracks[0]), &[&own]);
+    hold(&managed.path(&bare_tracks[0]), &[]);
+    rescan(&managed.library).await;
+    managed
+        .apply(SelectionKind::Albums, &[&full, &bare], "covers")
+        .await;
+    assert_eq!(held(&managed.path(&full_tracks[0])), vec![own.clone()]);
+    assert_eq!(held(&managed.path(&bare_tracks[0])).len(), 1);
+
+    // Imports, with the cover embedded and written beside the files.
+    let mut toggles = (**managed.library.settings.library.read().expect("lib")).clone();
+    toggles.import_embed_artwork = true;
+    toggles.import_external_cover = true;
+    managed
+        .library
+        .settings
+        .store()
+        .save_secret_blocking(toggles)
+        .expect("save toggles");
+    let incoming = managed.scratch.join("incoming");
+    std::fs::create_dir_all(&incoming).expect("mkdir");
+    for (name, pictures, expected, cover_file) in [
+        ("kept", vec![&own], own.clone(), false),
+        ("filled", vec![], found.clone(), true),
+    ] {
+        let source = incoming.join(format!("{name}.flac"));
+        std::fs::copy(fixtures_dir().join("flac_full_01.flac"), &source).expect("copy audio");
+        hold(&source, &pictures);
+        sources.front_asks.lock().expect("asks").clear();
+        let import = DownloadImport {
+            task_id: format!("task-{name}"),
+            origin: ImportOrigin::Download,
+            staging: None,
+            release: Release {
+                id: format!("rel-{name}"),
+                release_group_id: format!("rg-{name}"),
+                title: format!("Album {name}"),
+                artists: vec![CreditedArtist {
+                    id: format!("art-{name}"),
+                    name: format!("Artist {name}"),
+                    sort_name: None,
+                    join: String::new(),
+                    disambiguation: None,
+                }],
+                date: Some("2024".to_owned()),
+                tracks: vec![ReleaseTrack {
+                    id: format!("rt-{name}"),
+                    recording_id: format!("rec-{name}"),
+                    title: "Song".to_owned(),
+                    disc: 1,
+                    position: 1,
+                    ..ReleaseTrack::default()
+                }],
+                ..Release::default()
+            },
+            files: vec![ImportSource {
+                path: source,
+                track: 0,
+                replaces: Vec::new(),
+                set_aside: false,
+            }],
+            extras: Vec::new(),
+            actor: None,
+        };
+        let imports = managed.library.imports.clone();
+        let imported = tokio::task::spawn_blocking(move || {
+            imports.import_with_sidecars(&import, None, &|path| std::fs::File::open(path), &[])
+        })
+        .await
+        .expect("import runs")
+        .expect("import succeeds");
+        let landed = &imported.paths[0];
+        assert_eq!(held(landed), vec![expected], "{name}");
+        assert_eq!(
+            landed.parent().expect("folder").join("cover.png").exists(),
+            cover_file,
+            "{name}"
+        );
+        assert_eq!(
+            *sources.front_asks.lock().expect("asks"),
+            vec![(format!("rel-{name}"), format!("rg-{name}"))]
+        );
+    }
 }
 
 /// Importing into a root with active, current automatic management applies
@@ -5345,12 +5498,14 @@ async fn single_pass_import_with_use_edition_cover_and_cover_sidecar_defers_to_a
         cover: Some(Cover {
             bytes: edition_png.clone(),
             mime: "image/png".to_owned(),
+            stand_in: false,
         }),
         ..ScriptedEnrichment::default()
     });
     *scripted.edition.lock().expect("edition") = Some(Ok(Some(Cover {
         bytes: edition_png.clone(),
         mime: "image/png".to_owned(),
+        stand_in: false,
     })));
     *scripted.relations.lock().expect("relations") = Some(ReleaseRelations::default());
 

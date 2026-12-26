@@ -54,7 +54,9 @@
 //!
 //! TheAudioDB album thumbnails, fetched by the library precache, stand in
 //! for a release group's cover when neither the album's own art nor the
-//! archive has one.
+//! archive has one. After them come Deezer and then Discogs (see
+//! [`stand_in`]), each while its switch is on. A cover any source before
+//! them has is never replaced.
 //!
 //! A library artist with no MusicBrainz link is pictured by a mosaic of
 //! their own albums' local art, drawn here and cached like a rendition
@@ -67,6 +69,7 @@ pub mod local;
 pub mod remote;
 pub mod resize;
 pub(crate) mod sql;
+pub mod stand_in;
 pub mod warm;
 
 use std::sync::Arc;
@@ -84,6 +87,7 @@ use droppedneedle_providers::{PayloadKind, ProviderError, RequestPriority, Singl
 use self::cache::{ArtworkCache, CreditSource, ImageCredit, KeyEntry, sha256_hex};
 use self::local::{LocalArt, LocalArtwork, local_art_stamp, read_local_art};
 use self::remote::{ImageFetch, RemoteCovers, RemoteImages};
+use self::stand_in::{StandIns, Switches};
 use droppedneedle_kernel::runtime_config::Live;
 use droppedneedle_kernel::runtime_config::secret_sections::AdvancedSettings;
 
@@ -139,20 +143,24 @@ pub const ARTIST_RESOLVE_PERMITS: usize = 4;
 /// What the cover cache knows is missing, so a view can tell the web UI
 /// not to ask a cover route that would answer 404. Every answer is false
 /// while the cache index is not loaded.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct KnownMissing<'a> {
     cache: Option<&'a ArtworkCache>,
+    /// `None` when the settings do not read, which leaves nothing known
+    /// about a release group.
+    switches: Option<Switches>,
 }
 
 impl KnownMissing<'_> {
     /// Whether the release-group route answers 404 for the 250 and 500
     /// px covers: the archive's "no art" answer for the 500 file (which
-    /// both sizes share) is fresh and no TheAudioDB thumbnail stands in.
+    /// both sizes share) is fresh, no TheAudioDB thumbnail stands in, and
+    /// Deezer and Discogs, where on, have none either.
     /// Local art of the group's albums is the caller's to check.
     #[must_use]
     pub fn release_group_cover(&self, mbid: &str) -> bool {
         let mbid = mbid.trim().to_ascii_lowercase();
-        let Some(cache) = self.cache else {
+        let (Some(cache), Some(switches)) = (self.cache, &self.switches) else {
             return false;
         };
         is_valid_mbid(&mbid)
@@ -162,6 +170,7 @@ impl KnownMissing<'_> {
                 DownloadSize::Size500.label()
             ))
             && !cache.holds(&audiodb_cover_key(&mbid))
+            && switches.known_missing(cache, &mbid)
     }
 
     /// Whether the artist route answers 404: the artist's "no picture"
@@ -260,6 +269,7 @@ pub struct ArtworkService {
     resize_permits: Arc<tokio::sync::Semaphore>,
     images: Arc<dyn RemoteImages>,
     artist_source: Arc<dyn ArtistImageSource>,
+    stand_ins: Arc<StandIns>,
     artist_flights: Singleflight<Fetched>,
     artist_permits: Arc<tokio::sync::Semaphore>,
 }
@@ -312,8 +322,9 @@ enum MosaicBuild {
 impl ArtworkService {
     /// Wire the service: album covers from `remote`, artist images named
     /// by `artist_source` and downloaded, with AudioDB thumbnails, through
-    /// `images`. `settings` says, per request, whether local art comes
-    /// first.
+    /// `images`. `stand_ins` are asked for a cover nothing else has.
+    /// `settings` says, per request, whether local art comes first and
+    /// which stand-ins are on.
     pub fn new(
         cache: ArtworkCache,
         local: LocalArtwork,
@@ -321,6 +332,7 @@ impl ArtworkService {
         settings: Live<AdvancedSettings>,
         images: Arc<dyn RemoteImages>,
         artist_source: Arc<dyn ArtistImageSource>,
+        stand_ins: StandIns,
     ) -> Self {
         Self {
             cache,
@@ -333,6 +345,7 @@ impl ArtworkService {
             resize_permits: Arc::new(tokio::sync::Semaphore::new(RESIZE_PERMITS)),
             images,
             artist_source,
+            stand_ins: Arc::new(stand_ins),
             artist_flights: Singleflight::new(),
             artist_permits: Arc::new(tokio::sync::Semaphore::new(ARTIST_RESOLVE_PERMITS)),
         }
@@ -355,6 +368,7 @@ impl ArtworkService {
     pub fn known_missing(&self) -> KnownMissing<'_> {
         KnownMissing {
             cache: self.cache.loaded_or_start().then_some(&self.cache),
+            switches: Switches::read(&self.settings),
         }
     }
 
@@ -406,9 +420,42 @@ impl ArtworkService {
         .await;
     }
 
-    /// Whether a release group's 500 px cover is settled: the album's own
-    /// art (when preferred), or an archive answer that has not expired.
+    /// Whether nothing is left to ask for a release group's 500 px cover:
+    /// the archive is settled ([`Self::archive_cover_cached`]), and when it
+    /// has none, so are Deezer and Discogs unless another source has one.
     pub async fn release_group_cover_cached(&self, mbid: &str) -> bool {
+        let mbid = mbid.trim().to_ascii_lowercase();
+        let group = EntityKind::ReleaseGroup;
+        if !self.archive_cover_cached(&mbid).await {
+            return false;
+        }
+        let mut archive_has_none = false;
+        for key in [
+            caa_key(group, &mbid, DownloadSize::Size500),
+            caa_miss_key(group, &mbid),
+        ] {
+            archive_has_none |= matches!(
+                self.cache.key(&key).await,
+                Some(KeyEntry::Miss { until }) if until > self.cache.unix_now()
+            );
+        }
+        !archive_has_none
+            || matches!(self.local.by_release_group(&mbid).await, Ok(Some(_)))
+            || self
+                .cached_image(
+                    &audiodb_cover_key(&mbid),
+                    AUDIODB_SOURCE,
+                    CoverOrigin::Remote,
+                )
+                .await
+                .is_some()
+            || self.stand_in_settled(&mbid).await
+    }
+
+    /// Whether the archive's 500 px cover of a release group is settled:
+    /// the album's own art (when preferred), or an archive answer that has
+    /// not expired.
+    pub async fn archive_cover_cached(&self, mbid: &str) -> bool {
         let mbid = mbid.trim().to_ascii_lowercase();
         if prefers_local(&self.settings)
             && matches!(self.local.by_release_group(&mbid).await, Ok(Some(_)))
@@ -428,8 +475,26 @@ impl ArtworkService {
             .await
     }
 
-    /// Fetch and cache a release group's 500 px cover now (the precache
-    /// and the page warm jobs), asking the archive at `priority`.
+    /// Fetch and cache a release group's 500 px cover from the archive now
+    /// (the page warm jobs), at `priority`. Deezer and Discogs are left to
+    /// the pages: naming an album to them costs MusicBrainz calls, which a
+    /// page's shelves would spend on covers nobody looks at.
+    pub async fn warm_archive_cover(&self, mbid: &str, priority: RequestPriority) -> bool {
+        matches!(
+            self.known_cover(
+                EntityKind::ReleaseGroup,
+                mbid,
+                Some("500"),
+                PRECACHE_WAIT,
+                priority
+            )
+            .await,
+            CoverLookup::Found(_)
+        )
+    }
+
+    /// Fetch and cache a release group's 500 px cover now, from any source
+    /// (the precache), asking at `priority`.
     pub async fn warm_release_group_cover(&self, mbid: &str, priority: RequestPriority) -> bool {
         matches!(
             self.mbid_cover(
@@ -446,9 +511,10 @@ impl ArtworkService {
 
     /// A release's front cover (its release group's when the release has
     /// none) at `size` (`None` for the original), through the cache and
-    /// the fallbacks the pages use. Library Management embeds it and writes
-    /// it next to the album. `Err` when an archive fetch is still running.
-    /// The archive is asked at `priority`.
+    /// the fallbacks the pages use, Deezer and Discogs last. An import and
+    /// Library Management embed it and write it next to the album. `Err`
+    /// when a source is still being asked or could not answer. The sources
+    /// are asked at `priority`.
     pub async fn front_cover(
         &self,
         release_mbid: &str,
@@ -462,7 +528,7 @@ impl ArtworkService {
             (EntityKind::ReleaseGroup, release_group_mbid),
         ] {
             match self
-                .mbid_cover(entity, mbid, size, PRECACHE_WAIT, priority)
+                .known_cover(entity, mbid, size, PRECACHE_WAIT, priority)
                 .await
             {
                 CoverLookup::Found(cover) => return Ok(Some(cover)),
@@ -470,7 +536,21 @@ impl ArtworkService {
                 CoverLookup::Missing => {}
             }
         }
-        if warming { Err(CoverPending) } else { Ok(None) }
+        if warming {
+            return Err(CoverPending);
+        }
+        match Box::pin(self.release_stand_in(
+            release_mbid,
+            release_group_mbid,
+            PRECACHE_WAIT,
+            priority,
+        ))
+        .await
+        {
+            CoverLookup::Found(cover) => Ok(Some(self.sized(cover, size).await)),
+            CoverLookup::Missing => Ok(None),
+            CoverLookup::Warming => Err(CoverPending),
+        }
     }
 
     /// The archive's front cover for exactly this release, at full size,
@@ -540,7 +620,8 @@ impl ArtworkService {
                 return Some(Some(cover));
             }
         }
-        Some(None)
+        self.peek_release_stand_in(release_mbid, release_group_mbid)
+            .await
     }
 
     /// Cache-only lookup for [`Self::edition_front_cover`]: reads only the
@@ -773,9 +854,35 @@ impl ArtworkService {
         }
     }
 
-    /// Release or release-group cover by MBID, the archive asked at
-    /// `priority`.
+    /// Release or release-group cover by MBID from any source, asked at
+    /// `priority`. Deezer and Discogs come last, once the others are known
+    /// to have none.
     async fn mbid_cover(
+        &self,
+        entity: EntityKind,
+        mbid: &str,
+        size: Option<&str>,
+        wait: Duration,
+        priority: RequestPriority,
+    ) -> CoverLookup {
+        let mbid = mbid.trim().to_ascii_lowercase();
+        if !is_valid_mbid(&mbid) {
+            return CoverLookup::Missing;
+        }
+        match self.known_cover(entity, &mbid, size, wait, priority).await {
+            CoverLookup::Missing => {}
+            other => return other,
+        }
+        // Boxed, so a cover the others have does not carry this future.
+        match Box::pin(self.stand_in_cover(entity, &mbid, wait, priority)).await {
+            CoverLookup::Found(cover) => CoverLookup::Found(self.sized(cover, size).await),
+            other => other,
+        }
+    }
+
+    /// Release or release-group cover by MBID from the library, the
+    /// archive (asked at `priority`) or a kept TheAudioDB thumbnail.
+    async fn known_cover(
         &self,
         entity: EntityKind,
         mbid: &str,
@@ -1582,10 +1689,11 @@ impl CoverArt for ArtworkService {
             {
                 return Ok(Some(cover));
             }
+            let mut archive_has_none = None;
             if let Some(group) = &context.release_group_mbid {
                 let group = group.trim().to_ascii_lowercase();
-                if is_valid_mbid(&group)
-                    && let CoverLookup::Found(cover) = self
+                if is_valid_mbid(&group) {
+                    match self
                         .remote_cover(
                             EntityKind::ReleaseGroup,
                             &group,
@@ -1594,14 +1702,37 @@ impl CoverArt for ArtworkService {
                             RequestPriority::ImageFetch,
                         )
                         .await
-                {
-                    return Ok(Some(cover));
+                    {
+                        CoverLookup::Found(cover) => return Ok(Some(cover)),
+                        CoverLookup::Missing => archive_has_none = Some(group),
+                        CoverLookup::Warming => {}
+                    }
                 }
             }
-            Ok(match &context.local {
-                Some(art) if !prefer_local => self.serve_local(art, size).await,
-                _ => None,
-            })
+            if !prefer_local
+                && let Some(art) = &context.local
+                && let Some(cover) = self.serve_local(art, size).await
+            {
+                return Ok(Some(cover));
+            }
+            let Some(group) = archive_has_none else {
+                return Ok(None);
+            };
+            Ok(
+                match self
+                    .mbid_cover(
+                        EntityKind::ReleaseGroup,
+                        &group,
+                        size,
+                        COMPAT_WAIT,
+                        RequestPriority::ImageFetch,
+                    )
+                    .await
+                {
+                    CoverLookup::Found(cover) => Some(cover),
+                    CoverLookup::Missing | CoverLookup::Warming => None,
+                },
+            )
         })
     }
 

@@ -14,6 +14,10 @@ than the five-a-second row in the rate table.
   too; its answer is not kept.
 - `search_album.json`: HTTP 200 for `GET /search/album?q=artist:"Queen" album:"A Night at the Opera"&limit=3`,
   the album search. The first hit is album 1007321681, "A Night At The Opera" by Queen.
+- `search_album_editions.json`: HTTP 200 for `GET /search/album?q=The Herd Paradise Lost&limit=25`,
+  the cover search, fetched on 2026-12-26 with the User-Agent `DroppedNeedleApp/dev`. The
+  first four of its hits are kept: The Herd's 12-track album, a compilation, the 2-track
+  single under the album's name, and another band's album of that name.
 - `album_tracks.json`: HTTP 200 for `GET /album/1007321681/tracks?limit=12`, the
   twelve tracks of that album in order.
 - `album_not_found.json`: HTTP 200 for `GET /album/99999999999/tracks?limit=4`, an

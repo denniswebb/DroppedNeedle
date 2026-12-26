@@ -7,7 +7,9 @@
 	import Card from '$lib/ui/Card.svelte';
 	import QueryBoundary from '$lib/ui/QueryBoundary.svelte';
 	import SaveBar from '$lib/ui/SaveBar.svelte';
+	import SecretField from '$lib/ui/SecretField.svelte';
 	import ToggleRow from '$lib/ui/ToggleRow.svelte';
+	import { SECRET_MASK } from '$lib/ui/secretMask';
 	import { createSettingsSection } from '$lib/ui/settingsSection.svelte';
 
 	const section = createSettingsSection(
@@ -25,13 +27,33 @@
 			<h3 class="font-semibold">Covers</h3>
 		</div>
 	{/snippet}
-	<QueryBoundary query={section} what="the cover setting">
+	<QueryBoundary query={section} what="the cover settings">
 		{#snippet children(draft)}
 			<div class="mt-2 space-y-4">
 				<ToggleRow
 					label="Prefer local cover art"
 					description="Use a cover image in the album folder or the art inside the files before online covers."
 					bind:checked={draft.prefer_local_cover_art}
+					disabled={section.saving}
+				/>
+				<ToggleRow
+					label="Covers from Deezer"
+					description="Look on Deezer when no other source has a cover. Only a release MusicBrainz links to, or one with the same artist, title and a track in common, is used. Needs no account."
+					bind:checked={draft.deezer_covers_enabled}
+					disabled={section.saving}
+				/>
+				<ToggleRow
+					label="Covers from Discogs"
+					description="Look on Discogs last, matched the same way. Skipped while no access token is saved."
+					bind:checked={draft.discogs_covers_enabled}
+					disabled={section.saving}
+				/>
+				<SecretField
+					label="Discogs access token"
+					mask={SECRET_MASK}
+					placeholder="Enter access token"
+					help="A personal access token from your Discogs account, under Settings > Developers. MusicBrainz contributions use it too."
+					bind:value={draft.discogs_token}
 					disabled={section.saving}
 				/>
 				<SaveBar {...section.bar} />

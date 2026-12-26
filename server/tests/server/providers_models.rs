@@ -1239,7 +1239,7 @@ async fn read(provider: Provider, body: &str) -> Result<bool, ProviderError> {
             );
             let release = providers
                 .discogs
-                .get_release(release_id, 1.0, PRIORITY)
+                .get_release(release_id, 1.0, "token", PRIORITY)
                 .await?;
             Ok(release.is_some())
         }
@@ -1260,7 +1260,7 @@ async fn read(provider: Provider, body: &str) -> Result<bool, ProviderError> {
             );
             let candidates = providers
                 .discogs
-                .search_releases("Nirvana Nevermind", 5, 1.0, PRIORITY)
+                .search_releases("Nirvana Nevermind", 5, 1.0, "token", PRIORITY)
                 .await?;
             Ok(!candidates.is_empty())
         }

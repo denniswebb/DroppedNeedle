@@ -1,5 +1,6 @@
 //! 30-second track and album previews via Deezer (primary) and iTunes (fallback),
-//! Deezer artist pictures by Deezer artist id, and Deezer album ids by barcode.
+//! Deezer artist pictures by Deezer artist id, Deezer album ids by barcode, and
+//! the Deezer album covers and tracklists cover art is looked up in.
 //!
 //! A Rust port of v2's preview repository. Both APIs are keyless. Deezer
 //! matches better (field-scoped query syntax, ordered album track lists);
@@ -37,7 +38,7 @@ mod models;
 
 pub use self::models::SongLookup;
 use self::models::{
-    AlbumByUpc, AlbumSearch, AlbumTracks, ArtistTopTracks, DeezerArtist, DeezerFault, Track,
+    Album, AlbumByUpc, AlbumSearch, AlbumTracks, ArtistTopTracks, DeezerArtist, DeezerFault, Track,
     TrackSearch,
 };
 
@@ -144,6 +145,21 @@ pub struct DeezerTopTrack {
     pub rank: Option<i64>,
 }
 
+/// One Deezer album as cover art compares it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeezerAlbum {
+    /// Deezer album id.
+    pub id: u64,
+    /// Album title.
+    pub title: String,
+    /// The album's artist, empty when Deezer sent none.
+    pub artist_name: String,
+    /// Tracks on the album, when Deezer sent a count.
+    pub track_count: Option<u32>,
+    /// The 1000 px cover, when the album has one.
+    pub cover_url: Option<String>,
+}
+
 /// The service an album's previews came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewProvider {
@@ -248,15 +264,15 @@ pub struct PreviewClient {
     itunes: ITunesClient,
 }
 
-/// False for a picture URL with an empty image hash
-/// (`/images/artist//1000x1000-...`), the form Deezer's default silhouette is
-/// reported to take. Not verified: no artist without a picture was found to
+/// False for a picture URL of `kind` (`artist` or `cover`) with an empty image
+/// hash (`/images/artist//1000x1000-...`), the form Deezer's default picture is
+/// reported to take. Not verified: nothing without a picture was found to
 /// record.
-fn has_picture(url: &str) -> bool {
+fn has_picture(url: &str, kind: &str) -> bool {
     Url::parse(url).is_ok_and(|url| {
         url.path_segments().is_some_and(|mut segments| {
             segments.next() == Some("images")
-                && segments.next() == Some("artist")
+                && segments.next() == Some(kind)
                 && segments.next().is_some_and(|hash| !hash.is_empty())
         })
     })
@@ -269,6 +285,17 @@ fn deezer_title(hit: &Track) -> String {
     } else {
         hit.title_short.clone()
     }
+}
+
+/// An album hit as cover art reads it, `None` for an id that is no id.
+fn deezer_album(hit: Album) -> Option<DeezerAlbum> {
+    Some(DeezerAlbum {
+        id: u64::try_from(hit.id).ok()?,
+        title: hit.title,
+        artist_name: hit.artist.map(|artist| artist.name).unwrap_or_default(),
+        track_count: hit.nb_tracks,
+        cover_url: hit.cover_xl.filter(|url| has_picture(url, "cover")),
+    })
 }
 
 /// The preview URL of a Deezer track, when Deezer has one.
@@ -389,7 +416,90 @@ impl PreviewClient {
         if u64::try_from(artist.id).ok() != Some(artist_id) {
             return Ok(None);
         }
-        Ok(artist.picture_xl.filter(|url| has_picture(url)))
+        Ok(artist.picture_xl.filter(|url| has_picture(url, "artist")))
+    }
+
+    /// Deezer album `album_id`, `None` when Deezer does not hold it or
+    /// answers another id.
+    ///
+    /// # Errors
+    ///
+    /// The typed failure of the call or of its answer, quota included.
+    pub async fn deezer_album(
+        &self,
+        album_id: u64,
+        priority: RequestPriority,
+    ) -> Result<Option<DeezerAlbum>, ProviderError> {
+        let id = album_id.to_string();
+        let Some(reply) = self
+            .deezer_get(&["album", id.as_str()], &[], priority)
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(deezer_album(decode(&reply)?).filter(|album| album.id == album_id))
+    }
+
+    /// Deezer's album hits for `artist` and `title`, best first. The two are
+    /// asked as plain words: on 2026-12-26 the field-scoped form
+    /// (`artist:"The Herd" album:"Paradise Lost"`) answered no hits for an
+    /// album the plain words found.
+    ///
+    /// # Errors
+    ///
+    /// The typed failure of the call or of its answer, quota included.
+    pub async fn deezer_album_search(
+        &self,
+        artist: &str,
+        title: &str,
+        limit: u32,
+        priority: RequestPriority,
+    ) -> Result<Vec<DeezerAlbum>, ProviderError> {
+        let query = format!("{artist} {title}");
+        let limit = limit.to_string();
+        let Some(reply) = self
+            .deezer_get(
+                &["search", "album"],
+                &[("q", query.as_str()), ("limit", limit.as_str())],
+                priority,
+            )
+            .await?
+        else {
+            return Ok(Vec::new());
+        };
+        let page: AlbumSearch = decode(&reply)?;
+        Ok(page.data.into_iter().filter_map(deezer_album).collect())
+    }
+
+    /// The titles on Deezer album `album_id`'s tracklist, each track's full
+    /// and short one; empty when Deezer does not hold the album.
+    ///
+    /// # Errors
+    ///
+    /// The typed failure of the call or of its answer, quota included.
+    pub async fn deezer_track_titles(
+        &self,
+        album_id: u64,
+        priority: RequestPriority,
+    ) -> Result<Vec<String>, ProviderError> {
+        let id = album_id.to_string();
+        let Some(reply) = self
+            .deezer_get(
+                &["album", id.as_str(), "tracks"],
+                &[("limit", "100")],
+                priority,
+            )
+            .await?
+        else {
+            return Ok(Vec::new());
+        };
+        let page: AlbumTracks = decode(&reply)?;
+        Ok(page
+            .data
+            .into_iter()
+            .flat_map(|track| [track.title, track.title_short])
+            .filter(|title| !title.trim().is_empty())
+            .collect())
     }
 
     /// Deezer track `track_id`, `None` when Deezer does not hold it or

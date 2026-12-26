@@ -45,6 +45,10 @@ pub enum ContribError {
     DiscogsUnavailable(ProviderError),
     #[error("Discogs sent release data DroppedNeedle could not read.")]
     DiscogsUnusable,
+    #[error("Discogs needs an access token, and none is saved.")]
+    DiscogsTokenMissing,
+    #[error("Discogs refused the saved access token.")]
+    DiscogsTokenRefused,
     #[error("The server could not create a secure one-time token.")]
     TokenUnavailable,
     #[error("The provider payload could not be mapped.")]
@@ -98,6 +102,8 @@ impl ContribError {
             Self::ProviderUnavailable(_) => "MUSICBRAINZ_UNAVAILABLE",
             Self::DiscogsUnavailable(_) => "DISCOGS_UNAVAILABLE",
             Self::DiscogsUnusable => "DISCOGS_DATA_UNUSABLE",
+            Self::DiscogsTokenMissing => "DISCOGS_TOKEN_MISSING",
+            Self::DiscogsTokenRefused => "DISCOGS_TOKEN_REFUSED",
             Self::TokenUnavailable => "CONTRIBUTION_TOKEN_FAILED",
             Self::ProviderUnmappable => "PROVIDER_DATA_UNREADABLE",
             Self::Storage(_) => "CONTRIBUTION_STORAGE_FAILED",
@@ -135,6 +141,12 @@ impl ContribError {
             Self::DiscogsUnavailable(_) => "Wait a minute and try again.",
             Self::DiscogsUnusable => {
                 "Pick another Discogs release, or continue without a Discogs source."
+            }
+            Self::DiscogsTokenMissing => {
+                "Continue without a Discogs source, or ask an admin to add a token under Settings > Library > Covers."
+            }
+            Self::DiscogsTokenRefused => {
+                "Continue without a Discogs source, or ask an admin to save a new token under Settings > Library > Covers."
             }
             Self::TokenUnavailable => {
                 "Try again. If it keeps failing, check that the server has a working random source."

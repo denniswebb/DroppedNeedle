@@ -134,6 +134,14 @@ impl LiveEnrichment {
 /// What a planner reads while LRCLIB rests after a 429 or an outage.
 const LRCLIB_RESTING: &str = "LRCLIB asked for a pause, so lyrics wait for the next run";
 
+fn enriched_cover(cover: crate::artwork::covers::CoverBytes) -> Cover {
+    Cover {
+        stand_in: crate::artwork::stand_in::is_stand_in(&cover.source),
+        bytes: cover.bytes,
+        mime: cover.content_type,
+    }
+}
+
 impl EnrichmentPort for LiveEnrichment {
     fn listenbrainz_genres<'a>(
         &'a self,
@@ -272,10 +280,7 @@ impl EnrichmentPort for LiveEnrichment {
                 )
                 .await
             {
-                Ok(found) => Ok(found.map(|cover| Cover {
-                    bytes: cover.bytes,
-                    mime: cover.content_type,
-                })),
+                Ok(found) => Ok(found.map(enriched_cover)),
                 Err(CoverPending) => Err("the cover is still being fetched".to_owned()),
             }
         })
@@ -292,10 +297,7 @@ impl EnrichmentPort for LiveEnrichment {
                 .peek_front_cover(release_mbid, release_group_mbid)
                 .await
             {
-                Some(found) => CachePeek::Hit(found.map(|cover| Cover {
-                    bytes: cover.bytes,
-                    mime: cover.content_type,
-                })),
+                Some(found) => CachePeek::Hit(found.map(enriched_cover)),
                 None => CachePeek::Uncached,
             }
         })
@@ -319,10 +321,7 @@ impl EnrichmentPort for LiveEnrichment {
                 )
                 .await
             {
-                Ok(found) => Ok(found.map(|cover| Cover {
-                    bytes: cover.bytes,
-                    mime: cover.content_type,
-                })),
+                Ok(found) => Ok(found.map(enriched_cover)),
                 Err(CoverPending) => Err("the cover is still being fetched".to_owned()),
             }
         })
@@ -334,10 +333,7 @@ impl EnrichmentPort for LiveEnrichment {
     ) -> BoxFuture<'a, CachePeek<Option<Cover>>> {
         Box::pin(async move {
             match self.artwork.peek_edition_front_cover(release_mbid).await {
-                Some(found) => CachePeek::Hit(found.map(|cover| Cover {
-                    bytes: cover.bytes,
-                    mime: cover.content_type,
-                })),
+                Some(found) => CachePeek::Hit(found.map(enriched_cover)),
                 None => CachePeek::Uncached,
             }
         })

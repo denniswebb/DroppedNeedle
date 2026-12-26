@@ -176,7 +176,12 @@ vi.mock('$lib/features/settings/queries/SectionSettingsQueries.svelte', async (i
 	createSaveSoundAnalysisSettingsMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
 	getSoundAnalysisStatusQuery: () => ({ data: undefined }),
 	getAdvancedSettingsQuery: () => ({
-		data: { prefer_local_cover_art: true },
+		data: {
+			prefer_local_cover_art: true,
+			deezer_covers_enabled: true,
+			discogs_covers_enabled: true,
+			discogs_token: ''
+		},
 		isPending: false,
 		isError: false
 	}),
